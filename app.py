@@ -15,12 +15,6 @@ app = Flask(__name__)
 
 db_init_database()
 telegram_application = build_application()
-telegram_initialization_error = None
-try:
-    asyncio.run(telegram_application.initialize())
-except Exception as exc:
-    telegram_initialization_error = exc
-    LOGGER.exception("telegram_application_initialize_failed")
 
 
 @app.get("/healthz")
@@ -35,19 +29,27 @@ def webhook(token: str):
     if token != BOT_TOKEN:
         LOGGER.warning("webhook_invalid_token")
         return jsonify(error="invalid token"), 403
+
     update = Update.de_json(request.get_json(force=True, silent=True), telegram_application.bot)
     if update is None:
         LOGGER.warning("webhook_invalid_update")
         return jsonify(error="invalid update"), 400
+
     LOGGER.info(
         "webhook_update user_id=%s type=%s",
         getattr(update.effective_user, "id", None),
         update.update_id,
     )
+
+    async def process_update() -> None:
+        await telegram_application.initialize()
+        await telegram_application.process_update(update)
+
     try:
-        asyncio.run(telegram_application.process_update(update))
+        asyncio.run(process_update())
     except Exception:
         LOGGER.exception("webhook_processing_failed")
+
     return Response(status=200)
 
 

@@ -53,7 +53,7 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
 3. Install: `pip install -r requirements.txt`.
 4. Buat `.env` di root dari `.env.example`; isi `BOT_TOKEN`, `BASE_URL`, dan konfigurasi lain.
 5. Jalankan `python scripts/init_db.py`.
-6. Buat Web App manual. Buka file WSGI `/var/www/<domain>_wsgi.py`, hapus seluruh isi lama, lalu isi dengan konfigurasi Flask berikut:
+6. Buat Web App manual. Buka `/var/www/<domain>_wsgi.py`, hapus semua isi lama, lalu salin blok berikut:
 
     ```python
     import os
@@ -70,7 +70,7 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
     from app import app as application
     ```
 
-    Setiap baris awal harus di kolom tanpa indentasi. Jangan mempertahankan `DJANGO_SETTINGS_MODULE`, `jbook.settings`, atau `get_wsgi_application()` dari konfigurasi Django lama.
+    Setiap baris tanpa indentasi harus dimulai pada kolom 1. Jangan gabungkan dengan `jbook.settings` atau `get_wsgi_application()`.
 
 7. Reload web app, lalu buka `/healthz`; respons harus `200 ok`.
 8. Jalankan manual:

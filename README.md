@@ -51,7 +51,27 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
     Jika `python3.10` belum tersedia, pilih versi Python yang ditampilkan PythonAnywhere (misalnya `python3.11` atau `python3.12`) dan pastikan versi itu dipilih juga pada halaman Web App.
 
 3. Install: `pip install -r requirements.txt`.
-4. Buat `.env` di root dari `.env.example`; isi `BOT_TOKEN`, `BASE_URL`, dan konfigurasi lain.
+4. Buat `.env` di root proyek. Untuk akun `jbook`, isi seperti:
+
+    ```dotenv
+    BOT_TOKEN=<token nyata dari BotFather>
+    BASE_URL=https://jbook.pythonanywhere.com
+    DB_PATH=data/todo.db
+    LOG_LEVEL=INFO
+    TZ=Asia/Jakarta
+    ```
+
+    Buat dan verifikasi di Bash PythonAnywhere:
+
+    ```bash
+    cd /home/jbook/bot-tele
+    cp -n .env.example .env
+    nano .env
+    python -c "from config import BOT_TOKEN; print('BOT_TOKEN configured' if BOT_TOKEN else 'BOT_TOKEN missing')"
+    ```
+
+    Jangan masukkan titik tiga `...`, tanda `< >`, kutip, atau nama akun sebagai token. Token didapat dari `@BotFather` melalui `/newbot` atau `/token`.
+
 5. Jalankan `python scripts/init_db.py`.
 6. Buat Web App manual. Buka `/var/www/<domain>_wsgi.py`, hapus semua isi lama, lalu salin blok berikut:
 

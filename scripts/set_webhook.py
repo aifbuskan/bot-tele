@@ -13,6 +13,10 @@ from telegram import Bot  # noqa: E402
 
 from config import BOT_TOKEN  # noqa: E402
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
 LOGGER = logging.getLogger(__name__)
 
 

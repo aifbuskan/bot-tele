@@ -1,7 +1,9 @@
 """Unit test database."""
 
+# sqlite3 dipakai test untuk menyisipkan data lama sebagai skenario arsip.
 import sqlite3
 
+# Semua aksi database diuji melalui fungsi publik, bukan query langsung.
 from database import (
     db_add_task,
     db_archive_old_tasks,
@@ -14,16 +16,20 @@ from database import (
 
 
 def test_crud_and_user_isolation(tmp_path):
+    # tmp_path menyediakan database terpisah untuk setiap pengujian.
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)
 
+    # User 10 menambah task dan menandainya selesai.
     task_id = db_add_task(10, "Belajar", db_path)
     db_add_task(20, "Kerja", db_path)
 
     assert db_done_task(10, task_id, db_path)
     assert db_list_tasks(10, db_path=db_path)[0]["status"] == "done"
+    # Task user 20 tidak boleh ikut terlihat pada query user 10.
     assert len(db_list_tasks(20, db_path=db_path)) == 1
 
+    # User lain tidak dapat mengubah atau menghapus task milik user 10.
     assert not db_done_task(20, task_id, db_path)
     assert db_delete_task(10, task_id, db_path)
     assert db_list_tasks(10, db_path=db_path) == []
@@ -33,6 +39,7 @@ def test_month_archive_and_access(tmp_path):
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)
 
+    # Buat task lama secara eksplisit untuk memicu query arsip bulanan.
     with sqlite3.connect(db_path) as conn:
         conn.execute(
             "INSERT INTO tasks (user_id, task_text, status, created_at) "
@@ -40,6 +47,7 @@ def test_month_archive_and_access(tmp_path):
             (10, "Lama"),
         )
 
+    # Seluruh task lama dipindahkan dalam satu operasi arsip.
     assert db_archive_old_tasks(db_path) == 1
     archive = db_list_archive(10, "2025-09", db_path)
     assert len(archive) == 1

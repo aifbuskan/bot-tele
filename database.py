@@ -1,11 +1,14 @@
 """Akses SQLite untuk task dan arsip."""
 
+# sqlite3 menjadi satu-satunya modul yang mengelola koneksi dan SQL proyek.
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+# Lokasi database bawaan dibaca dari konfigurasi aplikasi.
 from config import DB_PATH
 
+# SCHEMA adalah definisi idempoten untuk tabel task, arsip, dan index pencarian.
 SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -42,30 +45,41 @@ CREATE INDEX IF NOT EXISTS idx_archive_month
 
 def db_init_database(db_path: Path | str = DB_PATH) -> None:
     """Buat database beserta tabel dan index."""
+    # Ubah input menjadi Path agar menerima string maupun objek Path.
     path = Path(db_path)
+    # Pastikan direktori penyimpanan tersedia sebelum koneksi dibuat.
     path.parent.mkdir(parents=True, exist_ok=True)
+    # executescript menjalankan seluruh skema sekaligus dan aman diulang.
     with sqlite3.connect(path) as conn:
         conn.executescript(SCHEMA)
 
 
 def db_connect(db_path: Path | str = DB_PATH) -> sqlite3.Connection:
     """Buka koneksi SQLite dengan pengaturan aman."""
+    # Normalisasi lokasi file dan buat folder induknya jika belum ada.
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Setiap operasi menggunakan koneksi baru, tidak ada koneksi global.
     conn = sqlite3.connect(path)
+    # Row hasil query dapat diubah menjadi dict melalui sqlite3.Row.
     conn.row_factory = sqlite3.Row
+    # Aktifkan integritas foreign key pada koneksi ini.
     conn.execute("PRAGMA foreign_keys = ON")
+    # Aktifkan WAL untuk mengurangi konflik baca/tulis pada WSGI.
     conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
 
 def db_add_task(user_id: int, task_text: str, db_path: Path | str = DB_PATH) -> int:
     """Tambah task pending untuk user."""
+    # Context manager menutup koneksi dan melakukan commit/rollback SQL write.
     with db_connect(db_path) as conn:
+        # Parameter pengganti mencegah SQL injection dari task_text.
         cursor = conn.execute(
             "INSERT INTO tasks (user_id, task_text, status) VALUES (?, ?, 'pending')",
             (user_id, task_text),
         )
+        # lastrowid mengembalikan ID baris baru agar dapat ditampilkan ke user.
         return int(cursor.lastrowid)
 
 
@@ -73,40 +87,49 @@ def db_list_tasks(
     user_id: int, month: str | None = None, db_path: Path | str = DB_PATH
 ) -> list[dict[str, Any]]:
     """Ambil task aktif milik user, opsional dibatasi bulan."""
+    # Bila bulan diberikan, tambahkan filter YYYY-MM pada created_at.
     if month:
         sql = "SELECT * FROM tasks WHERE user_id = ? AND substr(created_at, 1, 7) = ? ORDER BY id"
         params: tuple[Any, ...] = (user_id, month)
     else:
+        # Tanpa filter bulan, hanya task milik user yang dikembalikan.
         sql = "SELECT * FROM tasks WHERE user_id = ? ORDER BY id"
         params = (user_id,)
     with db_connect(db_path) as conn:
+        # Konversi setiap sqlite3.Row menjadi dict agar mudah dipakai handler.
         return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
 def db_done_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> bool:
     """Tandai task milik user sebagai selesai."""
     with db_connect(db_path) as conn:
+        # Filter id dan user_id memastikan hanya pemilik yang dapat mengubah task.
         cursor = conn.execute(
             "UPDATE tasks SET status = 'done', done_at = datetime('now') "
             "WHERE id = ? AND user_id = ?",
             (task_id, user_id),
         )
+        # rowcount menunjukkan apakah tepat satu baris berhasil diperbarui.
         return cursor.rowcount > 0
 
 
 def db_delete_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> bool:
     """Hapus task milik user."""
     with db_connect(db_path) as conn:
+        # Hapus hanya jika id dan kepemilikan user cocok.
         cursor = conn.execute("DELETE FROM tasks WHERE id = ? AND user_id = ?", (task_id, user_id))
+        # Nilai True berarti penghapusan berhasil dilakukan.
         return cursor.rowcount > 0
 
 
 def db_get_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> dict[str, Any] | None:
     """Ambil satu task milik user."""
     with db_connect(db_path) as conn:
+        # Ambil baris tunggal dengan filter kepemilikan.
         row = conn.execute(
             "SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user_id)
         ).fetchone()
+        # Kembalikan dict atau None bila task tidak ditemukan.
         return dict(row) if row else None
 
 
@@ -115,18 +138,22 @@ def db_list_archive(
 ) -> list[dict[str, Any]]:
     """Ambil arsip user pada bulan tertentu."""
     with db_connect(db_path) as conn:
+        # Filter arsip berdasarkan pemilik dan bulan created_at.
         rows = conn.execute(
             "SELECT * FROM tasks_archive WHERE user_id = ? "
             "AND substr(created_at, 1, 7) = ? ORDER BY id",
             (user_id, month),
         ).fetchall()
+        # Ubah setiap baris menjadi representasi dict.
         return [dict(row) for row in rows]
 
 
 def db_archive_old_tasks(db_path: Path | str = DB_PATH) -> int:
     """Arsipkan task bulan lama dalam satu transaksi."""
     with db_connect(db_path) as conn:
+        # Nested with memastikan insert dan delete dalam satu transaksi atomik.
         with conn:
+            # Salin task lama beserta metadata ke tabel arsip.
             conn.execute(
                 """
                 INSERT INTO tasks_archive
@@ -136,10 +163,12 @@ def db_archive_old_tasks(db_path: Path | str = DB_PATH) -> int:
                 WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
                 """
             )
+            # Hapus hanya baris lama yang justru telah disalin ke arsip.
             cursor = conn.execute(
                 """
                 DELETE FROM tasks
                 WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
                 """
             )
+            # rowcount mengembalikan jumlah task yang dipindahkan.
             return cursor.rowcount

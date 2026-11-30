@@ -34,41 +34,58 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
 ## Deploy PythonAnywhere
 
 1. Upload project ke `/home/<user>/todo_bot`.
-2. Buat virtualenv: `mkvirtualenv --python=/usr/bin/python3.10 todoenv`.
+2. Buat virtualenv. Jika `virtualenvwrapper` tersedia:
+
+    ```bash
+    mkvirtualenv --python=/usr/bin/python3.10 todoenv
+    ```
+
+    Jika muncul `virtualenvwrapper could not find virtualenv`, gunakan `venv` bawaan:
+
+    ```bash
+    cd /home/<user>/todo_bot
+    python3.10 -m venv $HOME/.virtualenvs/todoenv
+    source $HOME/.virtualenvs/todoenv/bin/activate
+    ```
+
+    Jika `python3.10` belum tersedia, pilih versi Python yang ditampilkan PythonAnywhere (misalnya `python3.11` atau `python3.12`) dan pastikan versi itu dipilih juga pada halaman Web App.
+
 3. Install: `pip install -r requirements.txt`.
 4. Buat `.env` di root dari `.env.example`; isi `BOT_TOKEN`, `BASE_URL`, dan konfigurasi lain.
 5. Jalankan `python scripts/init_db.py`.
-6. Buat Web App manual. Pada WSGI file gunakan:
+6. Buat Web App manual. Buka file WSGI `/var/www/<domain>_wsgi.py`, hapus seluruh isi lama, lalu isi dengan konfigurasi Flask berikut:
 
-```python
-import os
-import sys
+    ```python
+    import os
+    import sys
 
-path = "/home/<user>/todo_bot"
-if path not in sys.path:
-    sys.path.insert(0, path)
+    path = "/home/jbook/bot-tele"
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
-from dotenv import load_dotenv
+    from dotenv import load_dotenv
 
-load_dotenv(os.path.join(path, ".env"))
+    load_dotenv(os.path.join(path, ".env"))
 
-from app import app as application
-```
+    from app import app as application
+    ```
+
+    Setiap baris awal harus di kolom tanpa indentasi. Jangan mempertahankan `DJANGO_SETTINGS_MODULE`, `jbook.settings`, atau `get_wsgi_application()` dari konfigurasi Django lama.
 
 7. Reload web app, lalu buka `/healthz`; respons harus `200 ok`.
 8. Jalankan manual:
 
-```bash
-python scripts/set_webhook.py https://<user>.pythonanywhere.com
-```
+    ```bash
+    python scripts/set_webhook.py https://<user>.pythonanywhere.com
+    ```
 
 9. Buat satu Scheduled Task harian pukul `00:05` server time:
 
-```bash
-python /home/<user>/todo_bot/scripts/daily_job.py
-```
+    ```bash
+    python /home/<user>/todo_bot/scripts/daily_job.py
+    ```
 
-Task ini melakukan keep-alive dan arsip bulanan.
+    Task ini melakukan keep-alive dan arsip bulanan.
 
 ## Rollback
 

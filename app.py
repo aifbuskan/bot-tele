@@ -15,6 +15,12 @@ app = Flask(__name__)
 
 db_init_database()
 telegram_application = build_application()
+telegram_initialization_error = None
+try:
+    asyncio.run(telegram_application.initialize())
+except Exception as exc:
+    telegram_initialization_error = exc
+    LOGGER.exception("telegram_application_initialize_failed")
 
 
 @app.get("/healthz")

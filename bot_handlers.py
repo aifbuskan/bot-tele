@@ -242,8 +242,14 @@ async def cmd_ask(update: Update, context) -> None:
         return
     timestamps.append(now)
 
+    current_prefix = time.strftime("%Y-%m", time.localtime())
+    tasks = [task for task in db_list_tasks(user_id) if task["created_at"][:7] == current_prefix]
+    await update.message.reply_text(
+        "Mengirim pertanyaan dan daftar task bulan ini ke Groq untuk konteks."
+    )
+
     try:
-        answer = await asyncio.to_thread(ask_groq, prompt)
+        answer = await asyncio.to_thread(ask_groq, prompt, tasks)
     except GroqNotConfiguredError:
         await update.message.reply_text("Fitur AI belum dikonfigurasi oleh admin.")
         return

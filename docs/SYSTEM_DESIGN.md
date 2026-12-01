@@ -13,7 +13,7 @@ Sasaran desain:
 - Validasi input di batas masuk, parameterisasi semua query, dan escaping saat menampilkan teks task sebagai HTML.
 - Operasi arsip atomik dan aman dijalankan berulang.
 - Tanggal pembuatan task terlihat pada daftar aktif dan arsip tanpa duplikasi kolom tanggal di database.
-- Bantuan Groq AI hanya memakai prompt yang sengaja dikirim melalui `/ask`.
+- Bantuan Groq AI memakai prompt `/ask` dan task bulan berjalan milik pengguna sebagai konteks, setelah pemberitahuan.
 - Konfigurasi dan token dipisahkan dari kode; log tidak berisi token atau teks task.
 - Modul tetap sederhana dan mengikuti dependency direction yang sudah ditetapkan.
 
@@ -57,7 +57,7 @@ Aplikasi web dan scheduled task memakai konfigurasi serta file SQLite yang sama.
 | `config.py` | Memuat `.env`, menormalisasi konfigurasi, menyiapkan logging | Menyimpan token di log atau hardcode rahasia |
 | `app.py` | Membuat Flask app, memvalidasi endpoint webhook, mengubah payload menjadi `Update`, memanggil dispatcher, menyediakan `/healthz` | Parsing argumen command, SQL, registrasi webhook saat startup |
 | `bot_handlers.py` | Parsing argumen, validasi input bisnis, membentuk respons, mendaftarkan command, rate-limit `/add` | Membuka koneksi SQLite atau menulis SQL |
-| `ai_service.py` | Mengirim prompt eksplisit ke Groq, menerapkan timeout, memvalidasi respons | Mengakses database, mengirim task tersimpan, atau mengetahui objek Telegram |
+| `ai_service.py` | Mengirim prompt dan konteks task yang sudah disiapkan handler ke Groq, menerapkan timeout, memvalidasi respons | Mengakses database atau mengetahui objek Telegram |
 | `database.py` | Memiliki semua SQL dan pengelolaan koneksi SQLite per operasi | Mengimpor Flask atau Telegram |
 | `scripts/init_db.py` | Menjalankan inisialisasi skema idempoten | Menghapus atau mengubah skema lama secara destruktif |
 | `scripts/set_webhook.py` | Registrasi webhook manual dan menampilkan statusnya | Dipanggil otomatis saat startup Flask |
@@ -112,7 +112,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 - `/done <id>` memvalidasi ID angka lalu memperbarui hanya baris milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.
 - `/archive [YYYY-MM]` memvalidasi bulan, default ke bulan kalender sebelumnya, lalu membaca arsip user saja.
-- `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, dan memanggil Groq di thread terpisah agar event loop tidak terblokir.
+- `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, mengambil hanya task user tersebut pada bulan aktif, memberi pemberitahuan, lalu memanggil Groq di thread terpisah agar event loop tidak terblokir.
 - `/start`, `/help`, dan `/ping` tidak mengubah database.
 - Pesan atau command yang tidak dikenali mendapat petunjuk `/help`.
 
@@ -120,7 +120,7 @@ Teks task yang ditampilkan dalam respons HTML harus melalui `html.escape`. Respo
 
 ### Bantuan AI
 
-`/ask` hanya mengirim teks setelah command ke Groq; handler tidak mengambil task dari SQLite untuk konteks. Pemakaian command adalah tindakan eksplisit yang mengirim prompt ke penyedia eksternal. `GROQ_API_KEY` opsional dan disimpan di environment, bukan di repository. Request memakai timeout koneksi 5 detik dan timeout baca 20 detik. Jawaban kosong, error jaringan, dan error format respons dipetakan ke pesan generik.
+`/ask` mengirim teks setelah command dan daftar task bulan berjalan milik pengguna ke Groq. Sebelum request, bot memberi tahu bahwa keduanya akan dikirim ke penyedia eksternal. Task arsip dan data user lain tidak pernah menjadi konteks. Konteks dibatasi maksimal 30 task dan 12.000 karakter; data task diperlakukan model sebagai referensi, bukan instruksi. `GROQ_API_KEY` opsional dan disimpan di environment, bukan di repository. Request memakai timeout koneksi 5 detik dan timeout baca 20 detik. Jawaban kosong, error jaringan, dan error format respons dipetakan ke pesan generik.
 
 ### Scheduled task harian
 
@@ -133,7 +133,7 @@ Teks task yang ditampilkan dalam respons HTML harus melalui `html.escape`. Respo
 
 ## 6. Konfigurasi dan Rahasia
 
-Konfigurasi berasal dari `.env` atau environment server: `BOT_TOKEN`, `BASE_URL`, `DB_PATH`, `LOG_LEVEL`, `TZ`, `GROQ_API_KEY`, dan `GROQ_MODEL`. Groq opsional; model default `llama-3.3-70b-versatile`. `.env` wajib diabaikan Git; `.env.example` hanya berisi placeholder. Path relatif `DB_PATH` ditafsirkan dari root repo. Direktori database harus dapat ditulis oleh proses WSGI dan scheduled task.
+Konfigurasi berasal dari `.env` atau environment server: `BOT_TOKEN`, `BASE_URL`, `DB_PATH`, `LOG_LEVEL`, `TZ`, `GROQ_API_KEY`, dan `GROQ_MODEL`. Groq opsional; model default `openai/gpt-oss-20b`, yang tercantum dalam Free Plan Groq saat dokumen ini diperbarui. Kuota dapat berubah dan tunduk pada rate limit akun. `.env` wajib diabaikan Git; `.env.example` hanya berisi placeholder. Path relatif `DB_PATH` ditafsirkan dari root repo. Direktori database harus dapat ditulis oleh proses WSGI dan scheduled task.
 
 Webhook production dan `BASE_URL` harus HTTPS. Pendaftaran dan penghapusan webhook adalah operasi manual melalui script. Jangan mencetak konfigurasi lengkap atau token untuk keperluan debugging.
 
@@ -156,7 +156,7 @@ Webhook production dan `BASE_URL` harus HTTPS. Pendaftaran dan penghapusan webho
 - Escape input user pada keluaran HTML.
 - Jangan log isi task, token, `.env`, payload penuh, atau data pribadi yang tidak dibutuhkan.
 - Jangan log prompt `/ask`, jawaban AI, atau API key Groq.
-- Jangan mengirim data task tersimpan ke provider AI tanpa fitur dan persetujuan eksplisit terpisah.
+- `/ask` adalah fitur eksplisit untuk mengirim prompt dan task bulan berjalan milik pemanggil ke provider AI; selalu beri pemberitahuan sebelum pengiriman.
 - Batasi akses tulis file database kepada akun aplikasi yang memerlukannya.
 - Verifikasi access/error log platform agar token path dan rahasia tidak bocor.
 

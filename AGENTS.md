@@ -111,7 +111,7 @@ Aturan tambahan:
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` dan `/archive` menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
 - `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
-- `/ask` hanya mengirim prompt command ke Groq; task dari database tidak ikut dikirim.
+- `/ask` mengirim prompt command dan maksimal 30 task bulan berjalan milik user ke Groq sebagai konteks; beri tahu user sebelum request dikirim.
 - Request Groq harus memakai timeout dan tidak boleh memblokir event loop handler.
 - Gunakan HTML escape untuk input user bila memakai mode HTML.
 - Pesan non-command: `Gunakan /help untuk melihat daftar command.`
@@ -138,7 +138,7 @@ DB_PATH=data/todo.db
 LOG_LEVEL=INFO
 TZ=Asia/Jakarta
 GROQ_API_KEY=<groq-api-key>
-GROQ_MODEL=llama-3.3-70b-versatile
+GROQ_MODEL=openai/gpt-oss-20b
 ```
 
 Dilarang commit `.env`, log token/API key, atau hardcode rahasia. `GROQ_API_KEY` opsional untuk deployment tanpa fitur AI.
@@ -254,7 +254,7 @@ Setiap handler publik:
 - Membaca `effective_user.id`, bukan chat ID.
 - Memberi balasan sukses yang spesifik.
 - Memberi balasan gagal yang ramah dan tidak mengungkap task milik user lain.
-- `/ask` wajib memberi tahu bahwa prompt dikirim ke penyedia AI dan tidak boleh mengirim task tersimpan tanpa persetujuan eksplisit.
+- `/ask` wajib memberi tahu bahwa prompt dan daftar task bulan ini dikirim ke penyedia AI. Task hanya boleh diambil untuk `effective_user.id` dan tidak boleh mencakup task arsip atau task user lain.
 
 Command tambahan wajib:
 

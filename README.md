@@ -14,7 +14,7 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 - Isolasi task per user Telegram
 - Arsip otomatis bulanan
 
-`/ask` mengirim prompt yang diketik pengguna ke Groq. Task yang tersimpan tidak disertakan sebagai konteks.
+`/ask` mengirim prompt dan task bulan berjalan milik pengguna ke Groq agar saran lebih relevan. Bot memberi tahu sebelum mengirim; task arsip dan task pengguna lain tidak disertakan.
 
 ## Pengembangan Lokal
 
@@ -66,7 +66,7 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
     LOG_LEVEL=INFO
     TZ=Asia/Jakarta
     GROQ_API_KEY=<groq-api-key>
-    GROQ_MODEL=llama-3.3-70b-versatile
+    GROQ_MODEL=openai/gpt-oss-20b
     ```
 
     Buat dan verifikasi di Bash PythonAnywhere:

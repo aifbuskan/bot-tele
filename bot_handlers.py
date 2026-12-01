@@ -1,5 +1,8 @@
 """Handler command dan dispatcher bot Telegram."""
 
+# asyncio memindahkan request AI blocking ke thread tanpa menahan event loop.
+import asyncio
+
 # html digunakan untuk mengubah teks input agar aman saat ditampilkan sebagai HTML.
 import html
 
@@ -19,6 +22,9 @@ from collections import defaultdict
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters
 
+# Integrasi AI dipisahkan dari parsing dan respons command.
+from ai_service import GroqNotConfiguredError, GroqServiceError, ask_groq
+
 # Token dan operasi database dipisahkan agar handler tidak menulis SQL langsung.
 from config import BOT_TOKEN
 from database import (
@@ -32,6 +38,7 @@ from database import (
 LOGGER = logging.getLogger(__name__)
 # Dictionary ini bersifat in-memory dan reset saat proses aplikasi restart.
 ADD_LIMIT = defaultdict(list)
+ASK_LIMIT = defaultdict(list)
 
 
 def parse_task_id(text: str) -> int | None:
@@ -64,6 +71,12 @@ def parse_archive_month(text: str) -> str | None:
     return text
 
 
+def format_task_date(created_at: str) -> str:
+    """Format tanggal pembuatan task sebagai DD-MM-YYYY."""
+    year, month, day = created_at[:10].split("-")
+    return f"{day}-{month}-{year}"
+
+
 async def cmd_start(update: Update, context) -> None:
     """Balas sapaan awal beserta daftar command."""
     # Tanggapan sukses memastikan pengguna tahu bot menerima /start.
@@ -74,6 +87,7 @@ async def cmd_start(update: Update, context) -> None:
         "/done <id> — tandai task selesai\n"
         "/delete <id> — hapus task\n"
         "/archive [YYYY-MM] — lihat arsip\n"
+        "/ask <pertanyaan> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
         "/help — tampilkan bantuan"
     )
 
@@ -88,6 +102,7 @@ async def cmd_help(update: Update, context) -> None:
         "<b>/done &lt;id&gt;</b> — tandai task selesai\n"
         "<b>/delete &lt;id&gt;</b> — hapus task\n"
         "<b>/archive [YYYY-MM]</b> — tampilkan arsip; default bulan lalu\n"
+        "<b>/ask &lt;pertanyaan&gt;</b> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
         "<b>/help</b> — tampilkan bantuan ini",
         parse_mode="HTML",
     )
@@ -141,7 +156,8 @@ async def cmd_list(update: Update, context) -> None:
         # Simbol visual membedakan task pending dan selesai.
         status = "✅" if task["status"] == "done" else "⬜"
         # Escape task_text karena respons menggunakan mode HTML.
-        lines.append(f"{status} #{task['id']} {html.escape(task['task_text'])}")
+        created_date = format_task_date(task["created_at"])
+        lines.append(f"{status} #{task['id']} [{created_date}] {html.escape(task['task_text'])}")
     await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
 
@@ -200,8 +216,50 @@ async def cmd_archive(update: Update, context) -> None:
     lines = [f"🗄️ Arsip {month}:"]
     for task in tasks:
         status = "✅" if task["status"] == "done" else "⬜"
-        lines.append(f"{status} #{task['original_id']} {html.escape(task['task_text'])}")
+        created_date = format_task_date(task["created_at"])
+        lines.append(
+            f"{status} #{task['original_id']} [{created_date}] {html.escape(task['task_text'])}"
+        )
     await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+
+async def cmd_ask(update: Update, context) -> None:
+    """Kirim pertanyaan eksplisit pengguna ke Groq AI."""
+    prompt = " ".join(context.args).strip()
+    if not prompt:
+        await update.message.reply_text("Gunakan: /ask <pertanyaan>")
+        return
+    if len(prompt) > 1000:
+        await update.message.reply_text("Pertanyaan AI maksimal 1000 karakter.")
+        return
+
+    user_id = update.effective_user.id
+    now = time.monotonic()
+    timestamps = [value for value in ASK_LIMIT[user_id] if now - value < 60]
+    ASK_LIMIT[user_id] = timestamps
+    if len(timestamps) >= 5:
+        await update.message.reply_text("Batas /ask tercapai. Coba lagi setelah 60 detik.")
+        return
+    timestamps.append(now)
+
+    try:
+        answer = await asyncio.to_thread(ask_groq, prompt)
+    except GroqNotConfiguredError:
+        await update.message.reply_text("Fitur AI belum dikonfigurasi oleh admin.")
+        return
+    except GroqServiceError:
+        LOGGER.warning("groq_request_failed user_id=%s", user_id)
+        await update.message.reply_text("AI sedang tidak tersedia. Coba lagi nanti.")
+        return
+
+    if len(answer) > 4000:
+        answer = answer[:3990].rstrip() + "..."
+    await update.message.reply_text(answer)
+
+
+async def ping(update: Update, context) -> None:
+    """Balas ping untuk memastikan bot masih aktif."""
+    await update.message.reply_text("pong")
 
 
 async def cmd_unknown(update: Update, context) -> None:
@@ -224,6 +282,8 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("done", cmd_done))
     application.add_handler(CommandHandler("delete", cmd_delete))
     application.add_handler(CommandHandler("archive", cmd_archive))
+    application.add_handler(CommandHandler("ask", cmd_ask))
+    application.add_handler(CommandHandler("ping", ping))
     # Pesan teks biasa dan pesan yang diawali slash tanpa handler sama-sama ditanggapi.
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_unknown))
     application.add_handler(MessageHandler(filters.COMMAND, cmd_unknown))

@@ -39,6 +39,7 @@ Bot Telegram yang mencatat to-do list per user, menyimpan ke SQLite, dan mengars
 
 - `app.py`: Flask app, webhook route, health check.
 - `bot_handlers.py`: satu fungsi per command dan dispatcher wiring.
+- `ai_service.py`: integrasi Groq Chat Completions; hanya menerima prompt yang disampaikan eksplisit lewat `/ask`.
 - `database.py`: satu-satunya modul yang boleh mengimpor `sqlite3`.
 - `config.py`: environment variables dan konstanta.
 - `scripts/init_db.py`: inisialisasi DB idempoten.
@@ -102,11 +103,16 @@ Aturan:
 | `/done` | `<id>` | Tandai task milik user selesai |
 | `/delete` | `<id>` | Hapus task milik user |
 | `/archive` | `[YYYY-MM]` | Tampilkan arsip, default bulan lalu |
+| `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
 
 Aturan tambahan:
 - `/list` kosong: `Belum ada task bulan ini. Tambah dengan /add <teks>`.
 - `task_text` maksimal 500 karakter.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
+- `/list` dan `/archive` menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
+- `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
+- `/ask` hanya mengirim prompt command ke Groq; task dari database tidak ikut dikirim.
+- Request Groq harus memakai timeout dan tidak boleh memblokir event loop handler.
 - Gunakan HTML escape untuk input user bila memakai mode HTML.
 - Pesan non-command: `Gunakan /help untuk melihat daftar command.`
 - Error ID tidak ada atau bukan milik user harus ramah.
@@ -131,9 +137,11 @@ BASE_URL=https://<user>.pythonanywhere.com
 DB_PATH=data/todo.db
 LOG_LEVEL=INFO
 TZ=Asia/Jakarta
+GROQ_API_KEY=<groq-api-key>
+GROQ_MODEL=llama-3.3-70b-versatile
 ```
 
-Dilarang commit `.env`, log `BOT_TOKEN`, atau hardcode token.
+Dilarang commit `.env`, log token/API key, atau hardcode rahasia. `GROQ_API_KEY` opsional untuk deployment tanpa fitur AI.
 
 ## 9. Logging
 
@@ -174,3 +182,203 @@ Wajib menguji:
 ## 13. Perubahan
 
 Perubahan skema memerlukan migrasi dan catatan README. Jangan mengedit `init_db.py` secara destruktif untuk database yang sudah ada.
+
+## 14. Prinsip Desain Sistem
+
+Sistem wajib mengikuti prinsip berikut agar tetap sederhana tetapi solid:
+
+1. **Single responsibility** — `app.py` hanya HTTP/webhook, `bot_handlers.py` hanya parsing dan respons, `database.py` hanya SQL, script hanya operasi CLI/scheduled task.
+2. **Boring architecture** — jangan menambah framework, ORM, queue, cache, atau microservice bila SQLite dan Flask sudah mencukupi.
+3. **Fail safely** — request Telegram tetap dikembalikan HTTP 200; kegagalan internal dicatat, bukan dikirim sebagai stack trace ke user.
+4. **Defense in depth** — validasi token URL, validasi payload, validasi argumen, kepemilikan task, dan escape input.
+5. **Least surprise** — output command konsisten, argumen invalid ramah, dan task hanya ditangani milik `effective_user.id`.
+6. **Idempotency** — arsip dan inisialisasi database aman dijalankan berulang.
+7. **No global database connection** — setiap operasi membuka koneksi, menjalankan operasi, lalu menutupnya.
+8. **Small fast webhook** — tidak ada polling, outbound bootstrap, pekerjaan berat, atau loop tak terbatas dalam request webhook.
+9. **Privacy by design** — log tidak boleh berisi BOT_TOKEN, teks task, data pribadi, atau stack trace ke Telegram.
+10. **Maintainability** — komentar menjelaskan alasan dan alur, bukan sekadar menerjemahkan satu baris kode.
+
+## 15. Model Arsitektur dan Batas Modul
+
+### Dependency direction
+
+```text
+Telegram -> app.py -> bot_handlers.py -> database.py -> SQLite
+                              -> ai_service.py -> Groq API
+
+Scheduled task -> scripts/daily_job.py -> keep-alive HTTP -> database.py
+```
+
+Larangan dependency:
+
+- `database.py` tidak boleh mengimpor Flask atau telegram.
+- `ai_service.py` hanya menangani request Groq; jangan masukkan query SQLite atau handler Telegram.
+- `bot_handlers.py` tidak boleh membuka koneksi SQLite atau menjalankan SQL.
+- `app.py` tidak boleh memuat logika bisnis, parsing ID, atau mutasi database.
+- Handler tidak boleh mengirim exception atau stack trace kepada user.
+- Script tidak boleh mengandung SQL magic; panggil fungsi database.
+
+## 16. Reliability dan Concurrency
+
+- SQLite wajib memakai WAL dan foreign keys.
+- Operasi tulis wajib commit/rollback melalui `with conn:` atau context setara.
+- `/done` dan `/delete` wajib memfilter `id` dan `user_id` pada query database.
+- Telegram dapat mengirim update berulang, sehingga efek ganda harus dihindari.
+- `python-telegram-bot.Application.initialize()` boleh dijalankan sebelum handler diproses.
+- Jangan panggil `setWebhook()` saat startup Flask.
+- Rate limit in-memory akan reset saat proses WSGI restart.
+- Direktori `data/` dan file SQLite/WAL/SHM wajib dapat ditulis oleh web app.
+
+## 17. Kontrak Webhook
+
+Setiap POST harus:
+
+1. Mengambil JSON payload dengan aman.
+2. Membandingkan token URL dengan `BOT_TOKEN`.
+3. Mengubah payload menjadi `Update`; payload invalid ditolak secara aman.
+4. Melaporkan `user_id` dan jenis/update ID ke log.
+5. Menjalankan dispatcher dan merespons Telegram secepat mungkin.
+6. Menangkap exception tanpa bocor ke user.
+
+Endpoint `/healthz` wajib ringan dan tidak boleh memanggil Telegram, inisialisasi bot, atau SQL berat.
+
+## 18. Kontrak Command
+
+Setiap handler publik:
+
+- Bernama `cmd_<nama_command>`.
+- Memiliki docstring singkat.
+- Memiliki type hint pada parameter dan nilai balik.
+- Menggunakan `context.args` untuk parsing argumen.
+- Memvalidasi teks dan ID sebelum mutasi database.
+- Membaca `effective_user.id`, bukan chat ID.
+- Memberi balasan sukses yang spesifik.
+- Memberi balasan gagal yang ramah dan tidak mengungkap task milik user lain.
+- `/ask` wajib memberi tahu bahwa prompt dikirim ke penyedia AI dan tidak boleh mengirim task tersimpan tanpa persetujuan eksplisit.
+
+Command tambahan wajib:
+
+1. Ditambahkan ke tabel spesifikasi di §6.
+2. Ditambahkan ke `build_application()`.
+3. Ditambahkan ke `/help` dan `/start` bila relevan.
+4. Memiliki test parser dan handler minimal.
+
+`/ping` dipakai sebagai probe manual dan tidak mengubah database.
+
+## 19. Kontrak Database
+
+Fungsi database publik:
+
+- Bernama `db_<aksi>_<entitas>`.
+- Menerima `user_id` bila menyangkut data milik user.
+- Menerima `db_path` opsional hanya untuk testing.
+- Menggunakan parameter SQL `?`, bukan interpolasi string.
+- Mengembalikan tipe sederhana: `int`, `bool`, `dict`, atau `list[dict]`.
+- Tidak mengungkap identitas atau task milik user lain.
+
+Perubahan skema:
+
+- Wajib melalui migrasi baru.
+- Tidak boleh menghapus atau mengubah tabel lama melalui `scripts/init_db.py`.
+- Wajib diperbarui pada README dan dokumentasi rollback.
+- Wajib memiliki test backward compatibility.
+
+## 20. Keamanan
+
+- `.env` tidak boleh dikomit dan tidak boleh dicetak ke log.
+- Token Telegram tidak boleh muncul dalam URL yang disimpan sebagai log aplikasi.
+- HTTPS wajib pada `BASE_URL` dan webhook production.
+- `.env.example` hanya memakai placeholder; jangan menyimpan token asli.
+- Semua input HTML yang ditampilkan wajib di-escape.
+- Jangan kirim SQL, file `.env`, token, atau stack trace sebagai balasan Telegram.
+- Webhook dengan token URL yang salah harus ditolak.
+
+## 21. Testing dan Quality Gates
+
+Wajib dijalankan sebelum commit:
+
+```bash
+pytest -q
+ruff check .
+ruff format --check .
+```
+
+Test minimum:
+
+- CRUD task.
+- Isolasi antar-user.
+- Filter bulan aktif dan arsip.
+- Kepemilikan `/done` dan `/delete`.
+- Argumen kosong dan ID bukan angka.
+- Format bulan arsip dan rentang bulan.
+- Arsip lama idempoten dalam satu transaksi.
+- Tidak ada panggilan Telegram API nyata di unit test.
+- Health check mengembalikan `200 ok`.
+
+Target coverage:
+
+- Database: minimal 80%.
+- Handler: minimal 80%.
+
+Test tidak boleh memakai DB produksi. Gunakan `tmp_path` dan DB sementara.
+
+## 22. Deployment Gates PythonAnywhere
+
+Sebelum deploy:
+
+1. Jalankan unit test dan lint lokal.
+2. Pastikan virtualenv memiliki semua dependency.
+3. Pastikan `.env` produksi tersedia tetapi tidak dikomit.
+4. Pastikan `BOT_TOKEN` tersedia di environment server.
+5. Pastikan `BASE_URL` memakai domain PythonAnywhere yang benar.
+6. Pastikan WSGI hanya memuat konfigurasi Flask untuk aplikasi ini.
+7. Jangan masukkan konfigurasi Django lama atau indentasi WSGI.
+8. Jalankan `/healthz` lalu daftar webhook manual.
+9. Uji `/start`, `/ping`, `/help`, `/add`, `/list`, `/done`, `/delete`, `/archive`.
+10. Pastikan Error log tidak memuat token atau traceback sensitif.
+
+Setelah deploy:
+
+- Reload web app setelah perubahan.
+- Periksa webhook melalui `get_webhook_info()`.
+- Pastikan scheduled task harian aktif pada pukul `00:05` server time.
+
+## 23. Observability
+
+Log wajib mencakup:
+
+- Jenis dan status update webhook.
+- `user_id` untuk event handler, bukan task text.
+- Hasil keep-alive dan HTTP status.
+- Jumlah row yang diarsipkan.
+- Exception yang aman untuk log server.
+
+Log jangan dicetak ke Telegram.
+
+## 24. Workflow Perubahan untuk Agent
+
+Sebelum mengubah kode:
+
+1. Baca dokumen ini dan cari spesifikasi terkait.
+2. Identifikasi modul yang paling tepat.
+3. Perbarui spesifikasi bila perilaku command berubah.
+4. Ubah kode dan test bersamaan.
+5. Jalankan test, lint, dan format check.
+6. Jangan mengubah skema tanpa migrasi dan README.
+7. Jangan menambah dependency luar tanpa pembenaran.
+8. Laporkan file yang berubah, hasil validasi, dan langkah rollback bila relevan.
+
+## 25. Pertimbangan Evolusi
+
+Perubahan berikut tidak boleh dilakukan diam-diam:
+
+- Redis atau PostgreSQL.
+- ORM berat.
+- Background worker atau task queue.
+- Notifikasi push/realtime.
+- Integrasi kalender.
+- Distributed rate limit.
+- Multi-tenant SaaS.
+- Polling Telegram di produksi.
+
+Fitur baru harus mempertahankan batasan satu Flask app, satu SQLite, dan satu scheduled task harian.

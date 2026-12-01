@@ -16,6 +16,9 @@ load_dotenv(BASE_DIR / ".env")
 
 # Token bot Telegram. Harus diisi dengan token asli dari BotFather.
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+# Kredensial AI opsional; prompt dikirim hanya setelah pengguna memakai /ask.
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 # URL publik aplikasi, dipakai oleh scheduled task keep-alive.
 BASE_URL = os.getenv("BASE_URL", "").rstrip("/")
 # Lokasi SQLite. Relative path dipetakan terhadap root proyek.

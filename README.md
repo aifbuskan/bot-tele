@@ -2,13 +2,19 @@
 
 Bot Telegram webhook ringan dengan SQLite untuk PythonAnywhere Free Tier.
 
+Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur data, keamanan, dan trade-off operasional.
+
 ## Fitur
 
 - `/start`, `/help`
 - `/add <teks>`, `/list`, `/done <id>`, `/delete <id>`
 - `/archive [YYYY-MM]`
+- Tanggal pembuatan task pada `/list` dan `/archive`
+- `/ask <pertanyaan>` untuk bantuan Groq AI
 - Isolasi task per user Telegram
 - Arsip otomatis bulanan
+
+`/ask` mengirim prompt yang diketik pengguna ke Groq. Task yang tersimpan tidak disertakan sebagai konteks.
 
 ## Pengembangan Lokal
 
@@ -59,6 +65,8 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
     DB_PATH=data/todo.db
     LOG_LEVEL=INFO
     TZ=Asia/Jakarta
+    GROQ_API_KEY=<groq-api-key>
+    GROQ_MODEL=llama-3.3-70b-versatile
     ```
 
     Buat dan verifikasi di Bash PythonAnywhere:
@@ -71,6 +79,7 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
     ```
 
     Jangan masukkan titik tiga `...`, tanda `< >`, kutip, atau nama akun sebagai token. Token didapat dari `@BotFather` melalui `/newbot` atau `/token`.
+    Untuk mengaktifkan `/ask`, isi `GROQ_API_KEY` dari dashboard Groq. API key jangan dimasukkan ke Git atau log. Tanpa key, semua command to-do tetap berjalan dan `/ask` memberi pesan konfigurasi.
 
 5. Jalankan `python scripts/init_db.py`.
 6. Buat Web App manual. Buka `/var/www/<domain>_wsgi.py`, hapus semua isi lama, lalu salin blok berikut:

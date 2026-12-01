@@ -2,8 +2,9 @@
 
 # sqlite3 menjadi satu-satunya modul yang mengelola koneksi dan SQL proyek.
 import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 # Lokasi database bawaan dibaca dari konfigurasi aplikasi.
 from config import DB_PATH
@@ -50,24 +51,30 @@ def db_init_database(db_path: Path | str = DB_PATH) -> None:
     # Pastikan direktori penyimpanan tersedia sebelum koneksi dibuat.
     path.parent.mkdir(parents=True, exist_ok=True)
     # executescript menjalankan seluruh skema sekaligus dan aman diulang.
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         conn.executescript(SCHEMA)
 
 
-def db_connect(db_path: Path | str = DB_PATH) -> sqlite3.Connection:
-    """Buka koneksi SQLite dengan pengaturan aman."""
+@contextmanager
+def db_connect(db_path: Path | str = DB_PATH) -> Iterator[sqlite3.Connection]:
+    """Buka koneksi SQLite dan pastikan transaksi serta koneksi ditutup."""
     # Normalisasi lokasi file dan buat folder induknya jika belum ada.
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Setiap operasi menggunakan koneksi baru, tidak ada koneksi global.
     conn = sqlite3.connect(path)
-    # Row hasil query dapat diubah menjadi dict melalui sqlite3.Row.
-    conn.row_factory = sqlite3.Row
-    # Aktifkan integritas foreign key pada koneksi ini.
-    conn.execute("PRAGMA foreign_keys = ON")
-    # Aktifkan WAL untuk mengurangi konflik baca/tulis pada WSGI.
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+    try:
+        # Row hasil query dapat diubah menjadi dict melalui sqlite3.Row.
+        conn.row_factory = sqlite3.Row
+        # Aktifkan integritas foreign key pada koneksi ini.
+        conn.execute("PRAGMA foreign_keys = ON")
+        # Aktifkan WAL untuk mengurangi konflik baca/tulis pada WSGI.
+        conn.execute("PRAGMA journal_mode = WAL")
+        # Context koneksi commit saat sukses dan rollback bila terjadi exception.
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def db_add_task(user_id: int, task_text: str, db_path: Path | str = DB_PATH) -> int:

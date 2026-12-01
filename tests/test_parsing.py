@@ -4,7 +4,7 @@
 import pytest
 
 # Parser diuji terpisah dari Telegram API agar tidak ada panggilan jaringan.
-from bot_handlers import parse_archive_month, parse_task_id
+from bot_handlers import format_task_date, parse_archive_month, parse_task_id
 
 
 # Semua nilai ini tidak boleh diubah menjadi ID numerik.
@@ -16,6 +16,10 @@ def test_task_id_rejects_invalid(value):
 def test_task_id_accepts_number():
     # Spasi dihapus sebelum konversi dan ID dikembalikan sebagai integer.
     assert parse_task_id(" 42 ") == 42
+
+
+def test_task_date_formats_day_month_and_year():
+    assert format_task_date("2026-12-01 09:30:00") == "01-12-2026"
 
 
 def test_archive_month_parser():

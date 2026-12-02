@@ -32,6 +32,7 @@ from database import (
     db_delete_task,
     db_done_task,
     db_list_archive,
+    db_list_done_tasks,
     db_list_tasks,
 )
 
@@ -83,7 +84,7 @@ async def cmd_start(update: Update, context) -> None:
     await update.message.reply_text(
         "Halo! Saya bot to-do list.\n\n"
         "/add <teks> — tambah task\n"
-        "/list — lihat task bulan ini\n"
+        "/list — lihat semua task aktif\n"
         "/done <id> — tandai task selesai\n"
         "/delete <id> — hapus task\n"
         "/archive [YYYY-MM] — lihat arsip\n"
@@ -98,7 +99,7 @@ async def cmd_help(update: Update, context) -> None:
     await update.message.reply_text(
         "Perintah yang tersedia:\n"
         "<b>/add &lt;teks&gt;</b> — tambah task (maks. 500 karakter)\n"
-        "<b>/list</b> — tampilkan task bulan ini\n"
+        "<b>/list</b> — tampilkan semua task aktif\n"
         "<b>/done &lt;id&gt;</b> — tandai task selesai\n"
         "<b>/delete &lt;id&gt;</b> — hapus task\n"
         "<b>/archive [YYYY-MM]</b> — tampilkan arsip; default bulan lalu\n"
@@ -140,18 +141,15 @@ async def cmd_add(update: Update, context) -> None:
 
 
 async def cmd_list(update: Update, context) -> None:
-    """Tampilkan task aktif bulan berjalan."""
+    """Tampilkan semua task aktif milik pengirim."""
     user_id = update.effective_user.id
     # Database hanya mengembalikan task milik user saat ini.
     tasks = db_list_tasks(user_id)
-    # Hitung bulan berjalan agar task bulan lain tidak ditampilkan.
-    current_prefix = time.strftime("%Y-%m", time.localtime())
-    tasks = [task for task in tasks if task["created_at"][:7] == current_prefix]
-    # Pesan kosong harus persis membantu pengguna menambah task.
+    # Pesan kosong memberi petunjuk langsung untuk membuat task pertama.
     if not tasks:
-        await update.message.reply_text("Belum ada task bulan ini. Tambah dengan /add <teks>")
+        await update.message.reply_text("Belum ada task. Tambah dengan /add <teks>")
         return
-    lines = ["📋 Task bulan ini:"]
+    lines = ["📋 Semua task aktif:"]
     for task in tasks:
         # Simbol visual membedakan task pending dan selesai.
         status = "✅" if task["status"] == "done" else "⬜"
@@ -243,13 +241,19 @@ async def cmd_ask(update: Update, context) -> None:
     timestamps.append(now)
 
     current_prefix = time.strftime("%Y-%m", time.localtime())
-    tasks = [task for task in db_list_tasks(user_id) if task["created_at"][:7] == current_prefix]
+    tasks = [
+        task
+        for task in db_list_tasks(user_id)
+        if task["created_at"][:7] == current_prefix and task["status"] == "pending"
+    ]
+    completed_tasks = db_list_done_tasks(user_id)
     await update.message.reply_text(
-        "Mengirim pertanyaan dan daftar task bulan ini ke Groq untuk konteks."
+        "Mengirim pertanyaan, task aktif bulan ini, dan seluruh task selesai termasuk arsip "
+        "ke Groq untuk konteks."
     )
 
     try:
-        answer = await asyncio.to_thread(ask_groq, prompt, tasks)
+        answer = await asyncio.to_thread(ask_groq, prompt, tasks, completed_tasks)
     except GroqNotConfiguredError:
         await update.message.reply_text("Fitur AI belum dikonfigurasi oleh admin.")
         return

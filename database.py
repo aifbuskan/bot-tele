@@ -107,6 +107,22 @@ def db_list_tasks(
         return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
+def db_list_done_tasks(user_id: int, db_path: Path | str = DB_PATH) -> list[dict[str, Any]]:
+    """Ambil semua task selesai milik user, termasuk task yang sudah diarsipkan."""
+    sql = """
+        SELECT id, task_text, status, created_at, done_at, 'active' AS source
+        FROM tasks
+        WHERE user_id = ? AND status = 'done'
+        UNION ALL
+        SELECT original_id AS id, task_text, status, created_at, done_at, 'archive' AS source
+        FROM tasks_archive
+        WHERE user_id = ? AND status = 'done'
+        ORDER BY created_at, id
+    """
+    with db_connect(db_path) as conn:
+        return [dict(row) for row in conn.execute(sql, (user_id, user_id)).fetchall()]
+
+
 def db_done_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> bool:
     """Tandai task milik user sebagai selesai."""
     with db_connect(db_path) as conn:

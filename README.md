@@ -8,13 +8,14 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 
 - `/start`, `/help`
 - `/add <teks>`, `/list`, `/done <id>`, `/delete <id>`
+- `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
 - `/archive [YYYY-MM]`
 - Tanggal pembuatan task pada `/list` dan `/archive`
 - `/ask <pertanyaan>` untuk bantuan Groq AI
 - Isolasi task per user Telegram
 - Arsip otomatis bulanan
 
-`/ask` mengirim prompt dan task bulan berjalan milik pengguna ke Groq agar saran lebih relevan. Bot memberi tahu sebelum mengirim; task arsip dan task pengguna lain tidak disertakan.
+`/ask` mengirim prompt, maksimal 30 task pending bulan berjalan, dan semua task selesai pengguna (termasuk arsip) ke Groq agar saran lebih relevan. Bot memberi tahu sebelum mengirim; data pengguna lain tidak disertakan.
 
 ## Pengembangan Lokal
 

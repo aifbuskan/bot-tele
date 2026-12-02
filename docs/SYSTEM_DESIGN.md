@@ -13,7 +13,7 @@ Sasaran desain:
 - Validasi input di batas masuk, parameterisasi semua query, dan escaping saat menampilkan teks task sebagai HTML.
 - Operasi arsip atomik dan aman dijalankan berulang.
 - Tanggal pembuatan task terlihat pada daftar aktif dan arsip tanpa duplikasi kolom tanggal di database.
-- Bantuan Groq AI memakai prompt `/ask` dan task bulan berjalan milik pengguna sebagai konteks, setelah pemberitahuan.
+- Bantuan Groq AI memakai prompt `/ask`, maksimal 30 task pending bulan berjalan, dan seluruh task selesai aktif maupun arsip sebagai konteks, setelah pemberitahuan.
 - Konfigurasi dan token dipisahkan dari kode; log tidak berisi token atau teks task.
 - Modul tetap sederhana dan mengikuti dependency direction yang sudah ditetapkan.
 
@@ -108,7 +108,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 
 ### Perintah lain
 
-- `/list` menampilkan task user untuk bulan berjalan, dengan status pending dan done.
+- `/list` menampilkan semua task aktif milik user, dengan status pending dan done. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
 - `/done <id>` memvalidasi ID angka lalu memperbarui hanya baris milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.
 - `/archive [YYYY-MM]` memvalidasi bulan, default ke bulan kalender sebelumnya, lalu membaca arsip user saja.
@@ -120,7 +120,7 @@ Teks task yang ditampilkan dalam respons HTML harus melalui `html.escape`. Respo
 
 ### Bantuan AI
 
-`/ask` mengirim teks setelah command dan daftar task bulan berjalan milik pengguna ke Groq. Sebelum request, bot memberi tahu bahwa keduanya akan dikirim ke penyedia eksternal. Task arsip dan data user lain tidak pernah menjadi konteks. Konteks dibatasi maksimal 30 task dan 12.000 karakter; data task diperlakukan model sebagai referensi, bukan instruksi. `GROQ_API_KEY` opsional dan disimpan di environment, bukan di repository. Request memakai timeout koneksi 5 detik dan timeout baca 20 detik. Jawaban kosong, error jaringan, dan error format respons dipetakan ke pesan generik.
+`/ask` mengirim teks setelah command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik pengguna dari tabel aktif maupun arsip ke Groq. Sebelum request, bot memberi tahu bahwa data tersebut dikirim ke penyedia eksternal. Task selesai dikirim lengkap tanpa pemangkasan jumlah atau teks; task user lain tidak pernah menjadi konteks. Batas 12.000 karakter tetap berlaku untuk daftar task pending bulan berjalan saja. Data task diperlakukan model sebagai referensi, bukan instruksi. `GROQ_API_KEY` opsional dan disimpan di environment, bukan di repository. Request memakai timeout koneksi 5 detik dan timeout baca 20 detik. Jawaban kosong, error jaringan, dan error format respons dipetakan ke pesan generik.
 
 ### Scheduled task harian
 
@@ -156,7 +156,7 @@ Webhook production dan `BASE_URL` harus HTTPS. Pendaftaran dan penghapusan webho
 - Escape input user pada keluaran HTML.
 - Jangan log isi task, token, `.env`, payload penuh, atau data pribadi yang tidak dibutuhkan.
 - Jangan log prompt `/ask`, jawaban AI, atau API key Groq.
-- `/ask` adalah fitur eksplisit untuk mengirim prompt dan task bulan berjalan milik pemanggil ke provider AI; selalu beri pemberitahuan sebelum pengiriman.
+- `/ask` adalah fitur eksplisit untuk mengirim prompt, task pending bulan berjalan, dan seluruh task selesai aktif/arsip milik pemanggil ke provider AI; selalu beri pemberitahuan sebelum pengiriman.
 - Batasi akses tulis file database kepada akun aplikasi yang memerlukannya.
 - Verifikasi access/error log platform agar token path dan rahasia tidak bocor.
 

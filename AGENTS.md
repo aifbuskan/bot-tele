@@ -99,19 +99,19 @@ Aturan:
 | `/start` | — | Sapaan + daftar command |
 | `/help` | — | Penjelasan tiap command |
 | `/add` | teks wajib | Tambah task pending |
-| `/list` | — | Task bulan berjalan, pending dan done |
+| `/list` | — | Semua task aktif, pending dan done |
 | `/done` | `<id>` | Tandai task milik user selesai |
 | `/delete` | `<id>` | Hapus task milik user |
 | `/archive` | `[YYYY-MM]` | Tampilkan arsip, default bulan lalu |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
 
 Aturan tambahan:
-- `/list` kosong: `Belum ada task bulan ini. Tambah dengan /add <teks>`.
+- `/list` kosong: `Belum ada task. Tambah dengan /add <teks>`.
 - `task_text` maksimal 500 karakter.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
-- `/list` dan `/archive` menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
+- `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
 - `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
-- `/ask` mengirim prompt command dan maksimal 30 task bulan berjalan milik user ke Groq sebagai konteks; beri tahu user sebelum request dikirim.
+- `/ask` mengirim prompt command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik user dari tabel aktif maupun arsip ke Groq; task selesai tidak boleh dipangkas berdasarkan jumlah atau panjang teks. Beri tahu user sebelum request dikirim.
 - Request Groq harus memakai timeout dan tidak boleh memblokir event loop handler.
 - Gunakan HTML escape untuk input user bila memakai mode HTML.
 - Pesan non-command: `Gunakan /help untuk melihat daftar command.`
@@ -254,7 +254,7 @@ Setiap handler publik:
 - Membaca `effective_user.id`, bukan chat ID.
 - Memberi balasan sukses yang spesifik.
 - Memberi balasan gagal yang ramah dan tidak mengungkap task milik user lain.
-- `/ask` wajib memberi tahu bahwa prompt dan daftar task bulan ini dikirim ke penyedia AI. Task hanya boleh diambil untuk `effective_user.id` dan tidak boleh mencakup task arsip atau task user lain.
+- `/ask` wajib memberi tahu bahwa prompt, task pending bulan ini, dan seluruh task selesai (termasuk arsip) dikirim ke penyedia AI. Semua task hanya boleh diambil untuk `effective_user.id`, tidak boleh mencakup task user lain.
 
 Command tambahan wajib:
 

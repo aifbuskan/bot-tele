@@ -1,72 +1,77 @@
 """Entrypoint Flask untuk webhook Telegram."""
 
-# logging mencatat event webhook tanpa menulis isi task sebagai data sensitif.
+import asyncio
 import logging
+import threading
 
-# Komponen Flask mengirim response HTTP kepada Telegram dan menerima webhook JSON.
 from flask import Flask, Response, jsonify, request
-
-# Update mengubah payload Telegram JSON menjadi objek Update resmi library.
 from telegram import Update
 
-# Fungsi pembuat application dan konstanta/DB berikut dipisahkan per modul.
 from config import BOT_TOKEN
 from database import db_init_database
-from services.update_deduplicator import UpdateDeduplicator
 from telegram_handlers.application import build_application
-from telegram_handlers.processor import TelegramUpdateProcessor
 
 LOGGER = logging.getLogger(__name__)
 app = Flask(__name__)
 
-# Inisialisasi tabel database saat modul WSGI dimuat.
 db_init_database()
-# Bangun Application Telegram beserta seluruh CommandHandler.
-telegram_application = build_application()
-update_processor = TelegramUpdateProcessor(telegram_application)
-update_deduplicator = UpdateDeduplicator()
+telegram_application = None
+application_lock = threading.Lock()
+
+
+def get_telegram_application():
+    """Bangun Application Telegram secara lazily setelah konfigurasi tersedia."""
+    global telegram_application
+    if telegram_application is None:
+        with application_lock:
+            if telegram_application is None:
+                if not BOT_TOKEN:
+                    raise RuntimeError("BOT_TOKEN belum dikonfigurasi")
+                telegram_application = build_application()
+    return telegram_application
 
 
 @app.get("/healthz")
 def healthz():
     """Endpoint kesehatan untuk keep-alive."""
-    # Response sederhana digunakan daily_job untuk menjaga web app tetap aktif.
     return "ok", 200
 
 
 @app.post("/webhook/<token>")
 def webhook(token: str):
     """Terima update Telegram dan teruskan ke application."""
-    # Bandingkan token URL dengan BOT_TOKEN sebagai defense-in-depth.
-    if token != BOT_TOKEN:
+    if not BOT_TOKEN or token != BOT_TOKEN:
         LOGGER.warning("webhook_invalid_token")
         return jsonify(error="invalid token"), 403
 
-    # Parse payload POST; silent=True menjaga payload gagal tidak melempar exception JSON.
-    update = Update.de_json(request.get_json(force=True, silent=True), telegram_application.bot)
+    try:
+        application = get_telegram_application()
+        payload = request.get_json(force=True, silent=True)
+        update = Update.de_json(payload, application.bot)
+    except Exception:
+        LOGGER.exception("webhook_request_rejected")
+        return jsonify(error="invalid update"), 400
+
     if update is None:
         LOGGER.warning("webhook_invalid_update")
         return jsonify(error="invalid update"), 400
 
-    if not update_deduplicator.mark_seen(update.update_id):
-        LOGGER.info("webhook_duplicate_update update_id=%s", update.update_id)
-        return Response(status=200)
-
-    # Catatan log berisi user dan update ID, bukan teks task demi privasi.
     LOGGER.info(
         "webhook_update user_id=%s type=%s",
         getattr(update.effective_user, "id", None),
         update.update_id,
     )
 
+    async def process_update() -> None:
+        await application.initialize()
+        await application.process_update(update)
+
     try:
-        update_processor.process(update)
+        asyncio.run(process_update())
     except Exception:
-        update_deduplicator.forget(update.update_id)
         LOGGER.exception("webhook_processing_failed")
 
     return Response(status=200)
 
 
-# Nama application digunakan sebagai objek WSGI oleh PythonAnywhere.
 application = app

@@ -159,28 +159,43 @@ def db_get_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> di
 def db_list_archive(
     user_id: int, month: str, db_path: Path | str = DB_PATH
 ) -> list[dict[str, Any]]:
-    """Ambil arsip user pada bulan tertentu."""
+    """Ambil task arsip dan task aktif historis user pada bulan tertentu."""
+    sql = """
+        SELECT id, id AS original_id, user_id, task_text, status, created_at, done_at,
+               'active' AS source
+        FROM tasks
+        WHERE user_id = ? AND substr(created_at, 1, 7) = ?
+        UNION ALL
+        SELECT id, original_id, user_id, task_text, status, created_at, done_at,
+               'archive' AS source
+        FROM tasks_archive
+        WHERE user_id = ? AND substr(created_at, 1, 7) = ?
+        ORDER BY created_at, id
+    """
     with db_connect(db_path) as conn:
-        # Filter arsip berdasarkan pemilik dan bulan created_at.
-        rows = conn.execute(
-            "SELECT * FROM tasks_archive WHERE user_id = ? "
-            "AND substr(created_at, 1, 7) = ? ORDER BY id",
-            (user_id, month),
-        ).fetchall()
-        # Ubah setiap baris menjadi representasi dict.
+        rows = conn.execute(sql, (user_id, month, user_id, month)).fetchall()
         return [dict(row) for row in rows]
 
 
 def db_list_archive_year(
     user_id: int, year: int, db_path: Path | str = DB_PATH
 ) -> list[dict[str, Any]]:
-    """Ambil semua task arsip milik user pada tahun tertentu."""
+    """Ambil task arsip dan task aktif historis user pada tahun tertentu."""
+    year_prefix = f"{year:04d}"
+    sql = """
+        SELECT id, id AS original_id, user_id, task_text, status, created_at, done_at,
+               'active' AS source
+        FROM tasks
+        WHERE user_id = ? AND substr(created_at, 1, 4) = ?
+        UNION ALL
+        SELECT id, original_id, user_id, task_text, status, created_at, done_at,
+               'archive' AS source
+        FROM tasks_archive
+        WHERE user_id = ? AND substr(created_at, 1, 4) = ?
+        ORDER BY created_at, id
+    """
     with db_connect(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM tasks_archive WHERE user_id = ? "
-            "AND substr(created_at, 1, 4) = ? ORDER BY created_at, id",
-            (user_id, f"{year:04d}"),
-        ).fetchall()
+        rows = conn.execute(sql, (user_id, year_prefix, user_id, year_prefix)).fetchall()
         return [dict(row) for row in rows]
 
 

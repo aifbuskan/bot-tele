@@ -15,6 +15,7 @@ from telegram import Update
 # Fungsi pembuat application dan konstanta/DB berikut dipisahkan per modul.
 from config import BOT_TOKEN
 from database import db_init_database
+from services.update_deduplicator import UpdateDeduplicator
 from telegram_handlers.application import build_application
 
 LOGGER = logging.getLogger(__name__)
@@ -24,6 +25,12 @@ app = Flask(__name__)
 db_init_database()
 # Bangun Application Telegram beserta seluruh CommandHandler.
 telegram_application = build_application()
+update_deduplicator = UpdateDeduplicator()
+
+try:
+    asyncio.run(telegram_application.initialize())
+except Exception:
+    LOGGER.exception("telegram_application_initialization_failed")
 
 
 @app.get("/healthz")
@@ -47,6 +54,10 @@ def webhook(token: str):
         LOGGER.warning("webhook_invalid_update")
         return jsonify(error="invalid update"), 400
 
+    if not update_deduplicator.mark_seen(update.update_id):
+        LOGGER.info("webhook_duplicate_update update_id=%s", update.update_id)
+        return Response(status=200)
+
     # Catatan log berisi user dan update ID, bukan teks task demi privasi.
     LOGGER.info(
         "webhook_update user_id=%s type=%s",
@@ -55,9 +66,7 @@ def webhook(token: str):
     )
 
     async def process_update() -> None:
-        # initialize menyiapkan bot Telegram sebelum handler diproses.
-        await telegram_application.initialize()
-        # Dispatcher mencari CommandHandler yang sesuai dan menjalankannya.
+        # Application sudah diinisialisasi sekali saat modul Flask dimuat.
         await telegram_application.process_update(update)
 
     try:

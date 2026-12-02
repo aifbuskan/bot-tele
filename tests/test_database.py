@@ -130,3 +130,35 @@ def test_list_done_tasks_includes_active_and_archived_for_user(tmp_path):
     assert {task["task_text"] for task in completed} == {"Selesai aktif", "Selesai arsip"}
     assert all(task["status"] == "done" for task in completed)
     assert {task["source"] for task in completed} == {"active", "archive"}
+
+
+def test_archive_month_includes_active_and_archived_tasks(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    active_id = db_add_task(10, "Masih aktif November", db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tasks SET created_at = '2026-11-15 10:00:00' WHERE id = ?",
+            (active_id,),
+        )
+        conn.execute(
+            "INSERT INTO tasks_archive "
+            "(original_id, user_id, task_text, status, created_at) "
+            "VALUES (?, ?, 'Sudah diarsipkan', 'done', '2026-11-20 10:00:00')",
+            (99, 10),
+        )
+        conn.execute(
+            "INSERT INTO tasks_archive "
+            "(original_id, user_id, task_text, status, created_at) "
+            "VALUES (?, ?, 'Task user lain', 'done', '2026-11-20 10:00:00')",
+            (100, 20),
+        )
+
+    tasks = db_list_archive(10, "2026-11", db_path)
+
+    assert {task["task_text"] for task in tasks} == {
+        "Masih aktif November",
+        "Sudah diarsipkan",
+    }
+    assert {task["source"] for task in tasks} == {"active", "archive"}

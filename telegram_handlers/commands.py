@@ -150,6 +150,10 @@ class CommandHandlers:
             if task["created_at"][:7] == current_prefix and task["status"] == "pending"
         ]
         completed_tasks = self.tasks.list_done(user_id)
+        await update.message.reply_text(
+            "Mengirim pertanyaan, task aktif bulan ini, dan seluruh task selesai termasuk arsip "
+            "ke Groq untuk konteks."
+        )
         try:
             answer = await asyncio.to_thread(ask_groq, prompt, tasks, completed_tasks)
         except GroqNotConfiguredError:

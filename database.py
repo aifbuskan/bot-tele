@@ -171,6 +171,19 @@ def db_list_archive(
         return [dict(row) for row in rows]
 
 
+def db_list_archive_year(
+    user_id: int, year: int, db_path: Path | str = DB_PATH
+) -> list[dict[str, Any]]:
+    """Ambil semua task arsip milik user pada tahun tertentu."""
+    with db_connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM tasks_archive WHERE user_id = ? "
+            "AND substr(created_at, 1, 4) = ? ORDER BY created_at, id",
+            (user_id, f"{year:04d}"),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 def db_archive_old_tasks(db_path: Path | str = DB_PATH) -> int:
     """Arsipkan task bulan lama dalam satu transaksi."""
     with db_connect(db_path) as conn:

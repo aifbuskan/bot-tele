@@ -9,11 +9,13 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 - `/start`, `/help`
 - `/add <teks>`, `/list`, `/done <id>`, `/delete <id>`
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
-- `/archive [YYYY-MM]`
+- `/archive [tahun] [bulan]` untuk semua arsip tahun ini, bulan tertentu, atau tahun kustom
 - Tanggal pembuatan task pada `/list` dan `/archive`
 - `/ask <pertanyaan>` untuk bantuan Groq AI
 - Isolasi task per user Telegram
 - Arsip otomatis bulanan
+
+Contoh `/archive`: tanpa argumen menampilkan arsip tahun berjalan; `/archive 3` atau `/archive Mar` memilih bulan Maret pada tahun berjalan; `/archive 2025 Okt` memilih Oktober 2025. Nama bulan Indonesia dan Inggris, singkatan, nomor bulan, serta format lama `YYYY-MM` didukung.
 
 `/ask` mengirim prompt, maksimal 30 task pending bulan berjalan, dan semua task selesai pengguna (termasuk arsip) ke Groq agar saran lebih relevan. Bot memberi tahu sebelum mengirim; data pengguna lain tidak disertakan.
 

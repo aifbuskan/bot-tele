@@ -4,7 +4,7 @@
 import pytest
 
 # Parser diuji terpisah dari Telegram API agar tidak ada panggilan jaringan.
-from bot_handlers import format_task_date, parse_archive_month, parse_task_id
+from bot_handlers import format_task_date, parse_archive_period, parse_task_id
 
 
 # Semua nilai ini tidak boleh diubah menjadi ID numerik.
@@ -22,14 +22,24 @@ def test_task_date_formats_day_month_and_year():
     assert format_task_date("2026-12-01 09:30:00") == "01-12-2026"
 
 
-def test_archive_month_parser():
-    # Format lengkap diterima; argumen kosong memakai default bulan lalu.
-    assert parse_archive_month("2026-10") == "2026-10"
-    assert parse_archive_month("") is None
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", (2026, None)),
+        ("3", (2026, 3)),
+        ("Mar", (2026, 3)),
+        ("Maret", (2026, 3)),
+        ("2025 10", (2025, 10)),
+        ("2025 Okt", (2025, 10)),
+        ("2025-09", (2025, 9)),
+    ],
+)
+def test_archive_period_parser(text, expected):
+    assert parse_archive_period(text, 2026) == expected
 
 
 # Input berformat salah atau rentang bulan invalid harus ditolak.
-@pytest.mark.parametrize("value", ["2026-13", "202610", "xx-xx"])
-def test_archive_month_rejects_invalid(value):
+@pytest.mark.parametrize("value", ["2026-13", "13", "2025 0", "2025 xyz", "xx-xx"])
+def test_archive_period_rejects_invalid(value):
     with pytest.raises(ValueError):
-        parse_archive_month(value)
+        parse_archive_period(value, 2026)

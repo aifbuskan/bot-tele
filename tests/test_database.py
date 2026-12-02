@@ -14,6 +14,7 @@ from database import (
     db_done_task,
     db_init_database,
     db_list_archive,
+    db_list_archive_year,
     db_list_done_tasks,
     db_list_tasks,
 )
@@ -81,6 +82,27 @@ def test_month_archive_and_access(tmp_path):
     # Menjalankan job lagi tidak boleh membuat salinan arsip tambahan.
     assert db_archive_old_tasks(db_path) == 0
     assert len(db_list_archive(10, "2025-09", db_path)) == 1
+
+
+def test_year_archive_filters_by_year_and_user(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany(
+            "INSERT INTO tasks_archive "
+            "(original_id, user_id, task_text, status, created_at) "
+            "VALUES (?, ?, ?, 'done', ?)",
+            [
+                (1, 10, "Jan", "2026-01-03 10:00:00"),
+                (2, 10, "Nov", "2026-11-03 10:00:00"),
+                (3, 10, "Tahun lalu", "2025-12-03 10:00:00"),
+                (4, 20, "User lain", "2026-05-03 10:00:00"),
+            ],
+        )
+
+    tasks = db_list_archive_year(10, 2026, db_path)
+
+    assert [task["task_text"] for task in tasks] == ["Jan", "Nov"]
 
 
 def test_list_done_tasks_includes_active_and_archived_for_user(tmp_path):

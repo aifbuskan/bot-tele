@@ -102,7 +102,7 @@ Aturan:
 | `/list` | — | Semua task aktif, pending dan done |
 | `/done` | `<id>` | Tandai task milik user selesai |
 | `/delete` | `<id>` | Hapus task milik user |
-| `/archive` | `[YYYY-MM]` | Tampilkan arsip, default bulan lalu |
+| `/archive` | `[tahun] [bulan]` | Tampilkan arsip tahun berjalan; bulan angka/nama opsional, tahun dapat dikustom |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
 
 Aturan tambahan:
@@ -110,6 +110,7 @@ Aturan tambahan:
 - `task_text` maksimal 500 karakter.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
+- `/archive` tanpa argumen menampilkan semua arsip tahun berjalan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. Format lama `YYYY-MM` tetap diterima.
 - `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
 - `/ask` mengirim prompt command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik user dari tabel aktif maupun arsip ke Groq; task selesai tidak boleh dipangkas berdasarkan jumlah atau panjang teks. Beri tahu user sebelum request dikirim.
 - Request Groq harus memakai timeout dan tidak boleh memblokir event loop handler.

@@ -111,7 +111,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 - `/list` menampilkan semua task aktif milik user, dengan status pending dan done. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
 - `/done <id>` memvalidasi ID angka lalu memperbarui hanya baris milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.
-- `/archive [YYYY-MM]` memvalidasi bulan, default ke bulan kalender sebelumnya, lalu membaca arsip user saja.
+- `/archive [tahun] [bulan]` default ke seluruh arsip tahun berjalan; nomor/nama bulan memakai tahun berjalan, dan pasangan tahun+bulan memilih periode kustom. Format lama `YYYY-MM` tetap didukung. Query hanya membaca arsip user tersebut.
 - `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, mengambil hanya task user tersebut pada bulan aktif, memberi pemberitahuan, lalu memanggil Groq di thread terpisah agar event loop tidak terblokir.
 - `/start`, `/help`, dan `/ping` tidak mengubah database.
 - Pesan atau command yang tidak dikenali mendapat petunjuk `/help`.

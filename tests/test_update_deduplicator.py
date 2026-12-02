@@ -15,3 +15,11 @@ def test_different_updates_are_accepted():
 
     assert deduplicator.mark_seen(12345)
     assert deduplicator.mark_seen(12346)
+
+
+def test_failed_update_can_be_retried():
+    deduplicator = UpdateDeduplicator()
+
+    assert deduplicator.mark_seen(12345)
+    deduplicator.forget(12345)
+    assert deduplicator.mark_seen(12345)

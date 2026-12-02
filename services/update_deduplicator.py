@@ -25,3 +25,8 @@ class UpdateDeduplicator:
                 return False
             self._seen[update_id] = now
             return True
+
+    def forget(self, update_id: int) -> None:
+        """Remove an update after processing failure so Telegram can retry it."""
+        with self._lock:
+            self._seen.pop(update_id, None)

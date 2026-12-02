@@ -1,8 +1,5 @@
 """Entrypoint Flask untuk webhook Telegram."""
 
-# asyncio dipakai untuk menjalankan coroutine python-telegram-bot per request.
-import asyncio
-
 # logging mencatat event webhook tanpa menulis isi task sebagai data sensitif.
 import logging
 
@@ -17,6 +14,7 @@ from config import BOT_TOKEN
 from database import db_init_database
 from services.update_deduplicator import UpdateDeduplicator
 from telegram_handlers.application import build_application
+from telegram_handlers.processor import TelegramUpdateProcessor
 
 LOGGER = logging.getLogger(__name__)
 app = Flask(__name__)
@@ -25,12 +23,8 @@ app = Flask(__name__)
 db_init_database()
 # Bangun Application Telegram beserta seluruh CommandHandler.
 telegram_application = build_application()
+update_processor = TelegramUpdateProcessor(telegram_application)
 update_deduplicator = UpdateDeduplicator()
-
-try:
-    asyncio.run(telegram_application.initialize())
-except Exception:
-    LOGGER.exception("telegram_application_initialization_failed")
 
 
 @app.get("/healthz")
@@ -65,15 +59,10 @@ def webhook(token: str):
         update.update_id,
     )
 
-    async def process_update() -> None:
-        # Application sudah diinisialisasi sekali saat modul Flask dimuat.
-        await telegram_application.process_update(update)
-
     try:
-        # Jalankan coroutine dalam event loop khusus untuk satu HTTP request.
-        asyncio.run(process_update())
+        update_processor.process(update)
     except Exception:
-        # Telegram tetap menerima HTTP 200 agar error tidak dipending/dirretry berulang.
+        update_deduplicator.forget(update.update_id)
         LOGGER.exception("webhook_processing_failed")
 
     return Response(status=200)

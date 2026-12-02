@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 # Konfigurasi BASE_URL dipakai untuk keep-alive; database mengarsipkan task lama.
 from config import BASE_URL  # noqa: E402
-from database import db_archive_old_tasks  # noqa: E402
+from services.task_service import TaskService  # noqa: E402
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def main() -> int:
         except requests.RequestException as exc:
             LOGGER.warning("keep_alive_failed error=%r", exc)
     # Arsip dijalankan meski request keep-alive gagal atau BASE_URL kosong.
-    archived = db_archive_old_tasks()
+    archived = TaskService().archive_old_tasks()
     LOGGER.info("tasks_archived=%s", archived)
     return 0
 

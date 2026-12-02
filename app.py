@@ -13,9 +13,9 @@ from flask import Flask, Response, jsonify, request
 from telegram import Update
 
 # Fungsi pembuat application dan konstanta/DB berikut dipisahkan per modul.
-from bot_handlers import build_application
 from config import BOT_TOKEN
 from database import db_init_database
+from telegram_handlers.application import build_application
 
 LOGGER = logging.getLogger(__name__)
 app = Flask(__name__)

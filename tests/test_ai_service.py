@@ -8,7 +8,6 @@ import pytest
 import requests
 
 import ai_service
-import bot_handlers
 from ai_service import GroqNotConfiguredError, GroqServiceError
 
 
@@ -27,9 +26,9 @@ def test_ask_groq_sends_explicit_prompt(monkeypatch):
         captured.update(kwargs)
         return FakeResponse()
 
-    monkeypatch.setattr(ai_service, "GROQ_API_KEY", "test-key")
-    monkeypatch.setattr(ai_service, "GROQ_MODEL", "test-model")
-    monkeypatch.setattr(ai_service.requests, "post", fake_post)
+    monkeypatch.setattr("ai_service.GROQ_API_KEY", "test-key")
+    monkeypatch.setattr("ai_service.GROQ_MODEL", "test-model")
+    monkeypatch.setattr(requests, "post", fake_post)
 
     tasks = [
         {
@@ -63,8 +62,8 @@ def test_ask_groq_includes_all_completed_tasks_without_truncating(monkeypatch):
         captured.update(kwargs)
         return FakeResponse()
 
-    monkeypatch.setattr(ai_service, "GROQ_API_KEY", "test-key")
-    monkeypatch.setattr(ai_service.requests, "post", fake_post)
+    monkeypatch.setattr("ai_service.GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(requests, "post", fake_post)
     completed_tasks = [
         {
             "id": task_id,
@@ -91,7 +90,7 @@ def test_ask_groq_includes_all_completed_tasks_without_truncating(monkeypatch):
 
 
 def test_ask_groq_requires_api_key(monkeypatch):
-    monkeypatch.setattr(ai_service, "GROQ_API_KEY", "")
+    monkeypatch.setattr("ai_service.GROQ_API_KEY", "")
 
     with pytest.raises(GroqNotConfiguredError):
         ai_service.ask_groq("Pertanyaan")
@@ -101,8 +100,8 @@ def test_ask_groq_hides_provider_errors(monkeypatch):
     def fail_request(*args, **kwargs):
         raise requests.Timeout("provider detail")
 
-    monkeypatch.setattr(ai_service, "GROQ_API_KEY", "test-key")
-    monkeypatch.setattr(ai_service.requests, "post", fail_request)
+    monkeypatch.setattr("ai_service.GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(requests, "post", fail_request)
 
     with pytest.raises(GroqServiceError, match="Permintaan Groq gagal"):
         ai_service.ask_groq("Pertanyaan")
@@ -133,8 +132,17 @@ def test_ask_handler_returns_answer_without_network(monkeypatch):
         "task_text": "Task arsip selesai",
     }
 
+    class FakeTaskService:
+        def list_active(self, user_id):
+            assert user_id == 77
+            return [current_task, current_done_task]
+
+        def list_done(self, user_id):
+            assert user_id == 77
+            return [current_done_task, archived_done_task]
+
     async def fake_to_thread(function, prompt, tasks, completed_tasks):
-        assert function is bot_handlers.ask_groq
+        assert function is ai_service.ask_groq
         assert prompt == "Bantu susun prioritas"
         assert tasks == [current_task]
         assert completed_tasks == [current_done_task, archived_done_task]
@@ -143,28 +151,19 @@ def test_ask_handler_returns_answer_without_network(monkeypatch):
     async def reply_text(text):
         replies.append(text)
 
-    monkeypatch.setattr(bot_handlers.asyncio, "to_thread", fake_to_thread)
-    monkeypatch.setattr(bot_handlers.time, "strftime", lambda *args: "2026-12")
+    monkeypatch.setattr("telegram_handlers.commands.asyncio.to_thread", fake_to_thread)
+    monkeypatch.setattr("telegram_handlers.commands.time.strftime", lambda *args: "2026-12")
 
-    def fake_list_tasks(user_id):
-        assert user_id == 77
-        return [current_task, current_done_task]
+    from telegram_handlers.commands import CommandHandlers
 
-    monkeypatch.setattr(bot_handlers, "db_list_tasks", fake_list_tasks)
-
-    def fake_list_done_tasks(user_id):
-        assert user_id == 77
-        return [current_done_task, archived_done_task]
-
-    monkeypatch.setattr(bot_handlers, "db_list_done_tasks", fake_list_done_tasks)
-    bot_handlers.ASK_LIMIT.pop(77, None)
+    handlers = CommandHandlers(FakeTaskService())
     update = SimpleNamespace(
         effective_user=SimpleNamespace(id=77),
         message=SimpleNamespace(reply_text=reply_text),
     )
     context = SimpleNamespace(args=["Bantu", "susun", "prioritas"])
 
-    asyncio.run(bot_handlers.cmd_ask(update, context))
+    asyncio.run(handlers.cmd_ask(update, context))
 
     assert replies == [
         "Mengirim pertanyaan, task aktif bulan ini, dan seluruh task selesai termasuk arsip "

@@ -4,7 +4,8 @@
 import pytest
 
 # Parser diuji terpisah dari Telegram API agar tidak ada panggilan jaringan.
-from bot_handlers import format_task_date, parse_archive_period, parse_task_id
+from domain.formatting import format_task_date
+from domain.parsing import parse_archive_period, parse_task_id
 
 
 # Semua nilai ini tidak boleh diubah menjadi ID numerik.

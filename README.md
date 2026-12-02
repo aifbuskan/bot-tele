@@ -134,3 +134,28 @@ pytest -q
 ruff check .
 ruff format --check .
 ```
+
+## Struktur Kode dan Pengembangan
+
+Kode dipisahkan berdasarkan tanggung jawab agar mudah dikembangkan:
+
+- `domain/parsing.py`: parser argumen murni tanpa database atau Telegram.
+- `domain/formatting.py`: pemformatan tanggal dan label bulan.
+- `services/task_service.py`: use case task dan orkestrasi database.
+- `services/rate_limiter.py`: pembatas request in-memory.
+- `telegram_handlers/commands.py`: adapter perilaku command Telegram.
+- `telegram_handlers/application.py`: komposisi Application dan registrasi handler.
+- `database.py`: satu-satunya modul yang memiliki koneksi dan SQL SQLite.
+- `ai_service.py`: klien Groq tanpa database atau objek Telegram.
+- `app.py`: HTTP Flask dan kontrak webhook.
+- `bot_handlers.py`: facade kompatibilitas untuk import lama.
+
+Arah dependency:
+
+```text
+app.py -> telegram_handlers -> services -> database -> SQLite
+                             -> ai_service -> Groq
+services -> domain
+```
+
+Gunakan `TaskService` untuk mengakses data dan jangan menambah SQL di handler atau Flask. Untuk menambah command baru, implementasikan di `telegram_handlers/commands.py`, daftarkan di `telegram_handlers/application.py`, lalu tambahkan test dan `/help`.

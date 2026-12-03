@@ -7,14 +7,17 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 ## Fitur
 
 - `/start`, `/help`
-- `/add <teks>`, `/list`, `/done <id>`, `/delete <id>`
+- `/add <teks>[, <teks>, ...]`, `/list`, `/done <id>`, `/delete <id>`
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
 - `/archive [tahun] [bulan]` untuk semua arsip tahun ini, bulan tertentu, atau tahun kustom
 - Tanggal pembuatan task pada `/list` dan `/archive`
 - `/ask <pertanyaan>` untuk bantuan Groq AI
 - Isolasi task per user Telegram
 - Retry Telegram untuk `/add` tidak membuat task duplikat
+- ID task aktif dimulai dari `#1` setiap bulan
 - Arsip otomatis bulanan
+
+Contoh `/add task1, task2, task3` menambahkan tiga task sekaligus. Maksimal 10 task per command dan tiap task maksimal 500 karakter.
 
 Contoh `/archive`: tanpa argumen menampilkan arsip tahun berjalan; `/archive 3` atau `/archive Mar` memilih bulan Maret pada tahun berjalan; `/archive 2025 Okt` memilih Oktober 2025. Nama bulan Indonesia dan Inggris, singkatan, nomor bulan, serta format lama `YYYY-MM` didukung.
 
@@ -120,15 +123,27 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
 
     Task ini melakukan keep-alive dan arsip bulanan.
 
+## Migrasi ID di PythonAnywhere
+
+Setelah mengunggah kode terbaru, jalankan dari Bash PythonAnywhere pada direktori proyek. Buat backup konsisten SQLite terlebih dahulu (sesuaikan nama backup bila sudah ada):
+
+```bash
+cd /home/<user>/todo_bot
+python -c "import sqlite3; from config import DB_PATH; source=sqlite3.connect(DB_PATH); backup=sqlite3.connect(str(DB_PATH)+'.before-monthly-id-migration'); source.backup(backup); backup.close(); source.close()"
+python scripts/migrate_monthly_task_ids.py
+```
+
+Migrasi mengarsipkan task dari bulan sebelumnya dan memberi nomor ulang task aktif bulan ini mulai dari `#1`, berdasarkan waktu pembuatan. Data task tetap dipertahankan. Setelah migrasi, reload Web App dan gunakan `/list` untuk melihat ID terbaru; ID task yang sudah pernah ditampilkan dapat berubah.
+
 ## Rollback
+
+Untuk rollback kode, redeploy versi sebelumnya dan biarkan tabel `processed_updates` serta `task_id_period` tetap ada. Migrasi ID tidak menghapus task, tetapi mengubah ID task aktif; pulihkan backup database yang dibuat sebelum migrasi bila perlu mengembalikan ID lama.
 
 Untuk menghentikan penerimaan update Telegram:
 
 ```bash
 python scripts/delete_webhook.py
 ```
-
-`scripts/init_db.py` membuat tabel `processed_updates` secara additive dan idempoten; task lama tidak diubah. Untuk rollback kode, redeploy versi sebelumnya dan biarkan tabel tersebut tetap ada karena aman diabaikan. Mengirim `/add` baru tetap membuat task baru; deduplikasi hanya berlaku untuk retry dengan `update_id` Telegram yang sama.
 
 ## Pengujian
 

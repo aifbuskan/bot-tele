@@ -27,7 +27,7 @@ class CommandHandlers:
     async def cmd_start(self, update: Update, context) -> None:
         await update.message.reply_text(
             "Halo! Saya bot to-do list.\n\n"
-            "/add <teks> — tambah task\n"
+            "/add <teks>[, <teks>, ...] — tambah satu atau beberapa task\n"
             "/list — lihat semua task aktif\n"
             "/done <id> — tandai task selesai\n"
             "/delete <id> — hapus task\n"
@@ -39,7 +39,8 @@ class CommandHandlers:
     async def cmd_help(self, update: Update, context) -> None:
         await update.message.reply_text(
             "Perintah yang tersedia:\n"
-            "<b>/add &lt;teks&gt;</b> — tambah task (maks. 500 karakter)\n"
+            "<b>/add &lt;teks&gt;[, &lt;teks&gt;, ...]</b> — tambah hingga 10 task; "
+            "maks. 500 karakter per task\n"
             "<b>/list</b> — tampilkan semua task aktif\n"
             "<b>/done &lt;id&gt;</b> — tandai task selesai\n"
             "<b>/delete &lt;id&gt;</b> — hapus task\n"
@@ -57,18 +58,26 @@ class CommandHandlers:
             await update.message.reply_text("Terlalu banyak /add. Coba lagi setelah 60 detik.")
             return
         if not text:
-            await update.message.reply_text("Gunakan: /add <teks task>")
+            await update.message.reply_text("Gunakan: /add <task 1>, <task 2>, ...")
             return
-        if len(text) > 500:
-            await update.message.reply_text("Teks task maksimal 500 karakter.")
+        task_texts = [item.strip() for item in text.split(",")]
+        if any(not item for item in task_texts):
+            await update.message.reply_text("Setiap task harus berisi teks dan dipisahkan koma.")
             return
-        task_id = self.tasks.add_once(user_id, text, update.update_id)
-        if task_id is None:
+        if len(task_texts) > 10:
+            await update.message.reply_text("Maksimal 10 task dalam satu perintah /add.")
+            return
+        if any(len(item) > 500 for item in task_texts):
+            await update.message.reply_text("Teks setiap task maksimal 500 karakter.")
+            return
+        task_ids = self.tasks.add_many_once(user_id, task_texts, update.update_id)
+        if task_ids is None:
             LOGGER.info("task_add_duplicate user_id=%s update_id=%s", user_id, update.update_id)
             return
-        LOGGER.info("task_added user_id=%s task_id=%s", user_id, task_id)
+        LOGGER.info("tasks_added user_id=%s count=%s", user_id, len(task_ids))
+        id_list = ", ".join(f"#{task_id}" for task_id in task_ids)
         await update.message.reply_text(
-            f"✅ Task ditambahkan dengan ID #{task_id}.\nGunakan /list untuk melihatnya."
+            f"✅ {len(task_ids)} task ditambahkan: {id_list}.\nGunakan /list untuk melihatnya."
         )
 
     async def cmd_list(self, update: Update, context) -> None:

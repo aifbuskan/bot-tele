@@ -6,6 +6,7 @@ from typing import Any
 from database import (
     db_add_task,
     db_add_task_once,
+    db_add_tasks_once,
     db_archive_old_tasks,
     db_delete_task,
     db_done_task,
@@ -29,6 +30,12 @@ class TaskService:
     def add_once(self, user_id: int, text: str, telegram_update_id: int) -> int | None:
         """Create a pending task only once for a Telegram update."""
         return db_add_task_once(user_id, text, telegram_update_id, *self._path_args())
+
+    def add_many_once(
+        self, user_id: int, texts: list[str], telegram_update_id: int
+    ) -> list[int] | None:
+        """Create multiple pending tasks only once for a Telegram update."""
+        return db_add_tasks_once(user_id, texts, telegram_update_id, *self._path_args())
 
     def list_active(self, user_id: int) -> list[dict[str, Any]]:
         """List active tasks owned by a user."""

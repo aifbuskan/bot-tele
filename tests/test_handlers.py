@@ -107,7 +107,7 @@ def test_delete_logs_missing_task_without_task_content(caplog):
 
 def test_add_duplicate_update_does_not_confirm_or_add_again():
     service = FakeTaskService()
-    service.add_once = Mock(return_value=None)
+    service.add_many_once = Mock(return_value=None)
     handlers = CommandHandlers(service)
     update = SimpleNamespace(
         update_id=987654,
@@ -115,7 +115,48 @@ def test_add_duplicate_update_does_not_confirm_or_add_again():
         message=SimpleNamespace(reply_text=AsyncMock()),
     )
 
-    asyncio.run(handlers.cmd_add(update, SimpleNamespace(args=["task", "baru"])))
+    asyncio.run(handlers.cmd_add(update, SimpleNamespace(args=["task1,", "task2,", "task3"])))
 
-    service.add_once.assert_called_once_with(42, "task baru", 987654)
+    service.add_many_once.assert_called_once_with(42, ["task1", "task2", "task3"], 987654)
     update.message.reply_text.assert_not_awaited()
+
+
+def test_add_splits_comma_separated_tasks_and_reports_ids():
+    service = FakeTaskService()
+    service.add_many_once = Mock(return_value=[11, 12, 13])
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        update_id=987655,
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(
+        handlers.cmd_add(
+            update,
+            SimpleNamespace(args=["task1 ,", "task2,", "task3"]),
+        )
+    )
+
+    service.add_many_once.assert_called_once_with(42, ["task1", "task2", "task3"], 987655)
+    update.message.reply_text.assert_awaited_once_with(
+        "✅ 3 task ditambahkan: #11, #12, #13.\nGunakan /list untuk melihatnya."
+    )
+
+
+def test_add_rejects_empty_item_without_saving():
+    service = FakeTaskService()
+    service.add_many_once = Mock()
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        update_id=987656,
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_add(update, SimpleNamespace(args=["task1,,task3"])))
+
+    service.add_many_once.assert_not_called()
+    update.message.reply_text.assert_awaited_once_with(
+        "Setiap task harus berisi teks dan dipisahkan koma."
+    )

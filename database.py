@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS tasks_archive (
     archived_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS task_id_period (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    month TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_user_status
     ON tasks(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created
@@ -55,6 +60,7 @@ def db_init_database(db_path: Path | str = DB_PATH) -> None:
         conn.executescript(SCHEMA)
         with conn:
             db_migrate_processed_updates(conn)
+            db_migrate_task_id_period(conn)
 
 
 def db_migrate_processed_updates(conn: sqlite3.Connection) -> None:
@@ -63,6 +69,15 @@ def db_migrate_processed_updates(conn: sqlite3.Connection) -> None:
         "CREATE TABLE IF NOT EXISTS processed_updates ("
         "update_id INTEGER PRIMARY KEY, "
         "processed_at TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
+
+
+def db_migrate_task_id_period(conn: sqlite3.Connection) -> None:
+    """Tambahkan metadata periode ID task secara additive dan idempoten."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS task_id_period ("
+        "singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
+        "month TEXT NOT NULL)"
     )
 
 
@@ -92,6 +107,7 @@ def db_add_task(user_id: int, task_text: str, db_path: Path | str = DB_PATH) -> 
     """Tambah task pending untuk user."""
     # Context manager menutup koneksi dan melakukan commit/rollback SQL write.
     with db_connect(db_path) as conn:
+        _db_ensure_monthly_task_ids(conn)
         # Parameter pengganti mencegah SQL injection dari task_text.
         cursor = conn.execute(
             "INSERT INTO tasks (user_id, task_text, status) VALUES (?, ?, 'pending')",
@@ -105,6 +121,17 @@ def db_add_task_once(
     user_id: int, task_text: str, telegram_update_id: int, db_path: Path | str = DB_PATH
 ) -> int | None:
     """Tambah task sekali saja untuk satu Telegram update."""
+    task_ids = db_add_tasks_once(user_id, [task_text], telegram_update_id, db_path)
+    return task_ids[0] if task_ids else None
+
+
+def db_add_tasks_once(
+    user_id: int,
+    task_texts: list[str],
+    telegram_update_id: int,
+    db_path: Path | str = DB_PATH,
+) -> list[int] | None:
+    """Tambah beberapa task sekali saja untuk satu Telegram update."""
     with db_connect(db_path) as conn:
         receipt = conn.execute(
             "INSERT INTO processed_updates (update_id) VALUES (?) "
@@ -113,11 +140,15 @@ def db_add_task_once(
         )
         if not receipt.rowcount:
             return None
-        cursor = conn.execute(
-            "INSERT INTO tasks (user_id, task_text, status) VALUES (?, ?, 'pending')",
-            (user_id, task_text),
-        )
-        return int(cursor.lastrowid)
+        _db_ensure_monthly_task_ids(conn)
+        task_ids = []
+        for task_text in task_texts:
+            cursor = conn.execute(
+                "INSERT INTO tasks (user_id, task_text, status) VALUES (?, ?, 'pending')",
+                (user_id, task_text),
+            )
+            task_ids.append(int(cursor.lastrowid))
+        return task_ids
 
 
 def db_list_tasks(
@@ -232,24 +263,85 @@ def db_list_archive_year(
 def db_archive_old_tasks(db_path: Path | str = DB_PATH) -> int:
     """Arsipkan task bulan lama dalam satu transaksi."""
     with db_connect(db_path) as conn:
-        # Nested with memastikan insert dan delete dalam satu transaksi atomik.
         with conn:
-            # Salin task lama beserta metadata ke tabel arsip.
+            return _db_ensure_monthly_task_ids(conn)
+
+
+def db_migrate_monthly_task_ids(db_path: Path | str = DB_PATH) -> dict[str, int]:
+    """Arsipkan task lama dan mulai ulang ID task aktif dari satu."""
+    with db_connect(db_path) as conn:
+        with conn:
+            db_migrate_task_id_period(conn)
+            archived_count = _db_archive_old_tasks(conn)
+            renumbered_count = _db_renumber_active_task_ids(conn)
             conn.execute(
-                """
-                INSERT INTO tasks_archive
-                    (original_id, user_id, task_text, status, created_at, done_at, archived_at)
-                SELECT id, user_id, task_text, status, created_at, done_at, datetime('now')
-                FROM tasks
-                WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
-                """
+                "INSERT INTO task_id_period (singleton, month) "
+                "VALUES (1, strftime('%Y-%m', 'now', 'localtime')) "
+                "ON CONFLICT(singleton) DO UPDATE SET month = excluded.month"
             )
-            # Hapus hanya baris lama yang justru telah disalin ke arsip.
-            cursor = conn.execute(
-                """
-                DELETE FROM tasks
-                WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
-                """
+            return {"archived": archived_count, "renumbered": renumbered_count}
+
+
+def _db_ensure_monthly_task_ids(conn: sqlite3.Connection) -> int:
+    """Archive and renumber tasks once when the local calendar month changes."""
+    db_migrate_task_id_period(conn)
+    current_month = conn.execute("SELECT strftime('%Y-%m', 'now', 'localtime')").fetchone()[0]
+    previous_period = conn.execute(
+        "SELECT month FROM task_id_period WHERE singleton = 1"
+    ).fetchone()
+    if previous_period is not None and previous_period[0] == current_month:
+        return 0
+
+    archived_count = _db_archive_old_tasks(conn)
+    _db_renumber_active_task_ids(conn)
+    conn.execute(
+        "INSERT INTO task_id_period (singleton, month) VALUES (1, ?) "
+        "ON CONFLICT(singleton) DO UPDATE SET month = excluded.month",
+        (current_month,),
+    )
+    return archived_count
+
+
+def _db_archive_old_tasks(conn: sqlite3.Connection) -> int:
+    """Pindahkan task sebelum bulan ini ke arsip dalam transaksi pemanggil."""
+    conn.execute(
+        """
+        INSERT INTO tasks_archive
+            (original_id, user_id, task_text, status, created_at, done_at, archived_at)
+        SELECT id, user_id, task_text, status, created_at, done_at, datetime('now')
+        FROM tasks
+        WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
+        """
+    )
+    cursor = conn.execute(
+        """
+        DELETE FROM tasks
+        WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
+        """
+    )
+    return cursor.rowcount
+
+
+def _db_renumber_active_task_ids(conn: sqlite3.Connection) -> int:
+    """Renumber remaining active tasks from one and reset AUTOINCREMENT."""
+    rows = conn.execute("SELECT id FROM tasks ORDER BY created_at, id").fetchall()
+    original_ids = [int(row[0]) for row in rows]
+    new_ids = list(range(1, len(original_ids) + 1))
+    changed_count = sum(old_id != new_id for old_id, new_id in zip(original_ids, new_ids))
+
+    if changed_count:
+        temporary_start = max(original_ids, default=0) + len(original_ids) + 1
+        for offset, old_id in enumerate(original_ids):
+            conn.execute(
+                "UPDATE tasks SET id = ? WHERE id = ?",
+                (temporary_start + offset, old_id),
             )
-            # rowcount mengembalikan jumlah task yang dipindahkan.
-            return cursor.rowcount
+        for offset, temporary_id in enumerate(
+            range(temporary_start, temporary_start + len(original_ids)), start=1
+        ):
+            conn.execute("UPDATE tasks SET id = ? WHERE id = ?", (offset, temporary_id))
+
+    conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
+    if new_ids:
+        conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('tasks', ?)", (new_ids[-1],))
+    return changed_count

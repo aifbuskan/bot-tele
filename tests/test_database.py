@@ -10,6 +10,7 @@ import database
 from database import (
     db_add_task,
     db_add_task_once,
+    db_add_tasks_once,
     db_archive_old_tasks,
     db_delete_task,
     db_done_task,
@@ -18,6 +19,7 @@ from database import (
     db_list_archive_year,
     db_list_done_tasks,
     db_list_tasks,
+    db_migrate_monthly_task_ids,
 )
 
 
@@ -107,6 +109,83 @@ def test_add_task_once_remains_deduplicated_after_task_deletion(tmp_path):
 
     assert db_add_task_once(10, "Task masuk ulang", 987656, db_path) is None
     assert db_list_tasks(10, db_path=db_path) == []
+
+
+def test_add_tasks_once_inserts_batch_and_deduplicates_whole_update(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    task_ids = db_add_tasks_once(10, ["Task 1", "Task 2", "Task 3"], 987657, db_path)
+    duplicate_ids = db_add_tasks_once(10, ["Task lain"], 987657, db_path)
+
+    assert task_ids is not None
+    assert len(task_ids) == 3
+    assert duplicate_ids is None
+    tasks = db_list_tasks(10, db_path=db_path)
+    assert [task["task_text"] for task in tasks] == ["Task 1", "Task 2", "Task 3"]
+
+
+def test_archiving_old_month_resets_active_task_ids(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    old_task_id = db_add_task(10, "Task bulan lalu", db_path)
+    current_task_id = db_add_task(10, "Task bulan ini", db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tasks SET created_at = datetime('now', 'localtime', '-1 month') WHERE id = ?",
+            (old_task_id,),
+        )
+        conn.execute("UPDATE task_id_period SET month = '2000-01' WHERE singleton = 1")
+
+    assert db_archive_old_tasks(db_path) == 1
+
+    current_tasks = db_list_tasks(10, db_path=db_path)
+    assert current_task_id == 2
+    assert current_tasks[0]["id"] == 1
+    assert current_tasks[0]["task_text"] == "Task bulan ini"
+    with sqlite3.connect(db_path) as conn:
+        archived = conn.execute("SELECT original_id, task_text FROM tasks_archive").fetchone()
+    assert archived == (old_task_id, "Task bulan lalu")
+    assert db_add_task_once(10, "Task berikutnya", 987658, db_path) == 2
+
+
+def test_month_transition_resets_sequence_when_previous_month_is_empty(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("INSERT INTO tasks (id, user_id, task_text) VALUES (9, 10, 'Task sementara')")
+        conn.execute("DELETE FROM tasks")
+        conn.execute("UPDATE task_id_period SET month = '2000-01' WHERE singleton = 1")
+
+    assert db_archive_old_tasks(db_path) == 0
+    assert db_add_task_once(10, "Task bulan ini", 987660, db_path) == 1
+
+
+def test_monthly_id_migration_archives_and_renumbers_legacy_tasks(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO tasks (id, user_id, task_text, created_at) "
+            "VALUES (7, 10, 'Task bulan lalu', '2000-01-02 10:00:00')"
+        )
+        conn.execute(
+            "INSERT INTO tasks (id, user_id, task_text, created_at) "
+            "VALUES (12, 10, 'Task aktif A', datetime('now'))"
+        )
+
+    result = db_migrate_monthly_task_ids(db_path)
+
+    assert result == {"archived": 1, "renumbered": 1}
+    active_tasks = db_list_tasks(10, db_path=db_path)
+    assert len(active_tasks) == 1
+    assert active_tasks[0]["id"] == 1
+    assert active_tasks[0]["task_text"] == "Task aktif A"
+    with sqlite3.connect(db_path) as conn:
+        archived = conn.execute("SELECT original_id, task_text FROM tasks_archive").fetchone()
+    assert archived == (7, "Task bulan lalu")
+    assert db_add_task_once(10, "Task baru", 987659, db_path) == 2
+    assert db_migrate_monthly_task_ids(db_path) == {"archived": 0, "renumbered": 0}
 
 
 def test_month_archive_and_access(tmp_path):

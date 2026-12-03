@@ -46,6 +46,7 @@ Bot Telegram yang mencatat to-do list per user, menyimpan ke SQLite, dan mengars
 - `scripts/set_webhook.py`: registrasi webhook manual.
 - `scripts/delete_webhook.py`: cleanup webhook manual.
 - `scripts/daily_job.py`: scheduled task gabungan.
+- `scripts/migrate_monthly_task_ids.py`: migrasi satu kali ID task aktif untuk database deployment lama.
 - `tests/test_database.py`: unit test database.
 - `tests/test_parsing.py`: unit test parsing dan handler.
 
@@ -83,6 +84,11 @@ CREATE TABLE IF NOT EXISTS processed_updates (
     processed_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS task_id_period (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    month     TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_user_status
     ON tasks(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created
@@ -104,7 +110,7 @@ Aturan:
 |---|---|---|
 | `/start` | — | Sapaan + daftar command |
 | `/help` | — | Penjelasan tiap command |
-| `/add` | teks wajib | Tambah task pending |
+| `/add` | teks wajib; item dipisahkan koma | Tambah hingga 10 task pending |
 | `/list` | — | Semua task aktif, pending dan done |
 | `/done` | `<id>` | Tandai task milik user selesai |
 | `/delete` | `<id>` | Hapus task milik user |
@@ -114,7 +120,9 @@ Aturan:
 Aturan tambahan:
 - `/list` kosong: `Belum ada task. Tambah dengan /add <teks>`.
 - `/add` hanya boleh membuat task sekali untuk satu Telegram `update_id`; command baru dari pengguna memiliki ID baru dan tetap membuat task baru.
-- `task_text` maksimal 500 karakter.
+- ID task aktif dimulai dari 1 setiap bulan. Saat bulan berganti, task lama diarsipkan dan ID task aktif bulan baru disusun ulang dalam transaksi.
+- `/add task1, task2, task3` menambahkan beberapa task dalam satu command; item kosong ditolak.
+- Maksimal 10 task per command `/add`; `task_text` maksimal 500 karakter per item.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
 - `/archive` tanpa argumen menampilkan semua arsip tahun berjalan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. Format lama `YYYY-MM` tetap diterima.
@@ -127,10 +135,11 @@ Aturan tambahan:
 
 ## 7. Skrip Operasional
 
-- `init_db.py`: buat DB, tabel, dan index; idempoten; exit 0 jika sukses.
-- `set_webhook.py`: registrasi webhook manual dan cetak `get_webhook_info`.
+- `init_db.py`: inisialisasi DB idempoten.
+- `set_webhook.py`: registrasi webhook manual.
 - `delete_webhook.py`: hapus webhook manual.
-- `daily_job.py`: keep-alive memakai `requests.get(BASE_URL/healthz, timeout=20)`, lalu arsipkan task lama dalam satu transaksi.
+- `daily_job.py`: keep-alive dan arsip bulanan dalam satu scheduled task.
+- `migrate_monthly_task_ids.py`: migrasi satu kali database deployment agar ID task aktif bulan ini dimulai dari 1.
 
 Arsipkan dengan pola:
 `strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')`.
@@ -288,6 +297,7 @@ Perubahan skema:
 
 - Wajib melalui migrasi baru.
 - Pembuatan tabel `processed_updates` merupakan migrasi additive; `db_init_database()` harus mempertahankan semua tabel dan task lama.
+- `task_id_period` dibuat additive. Migrasi `migrate_monthly_task_ids.py` mengarsipkan task bulan lama dan menyusun ulang ID task aktif bulan ini mulai dari 1 tanpa menghapus teks/status task.
 - Tidak boleh menghapus atau mengubah tabel lama melalui `scripts/init_db.py`.
 - Wajib diperbarui pada README dan dokumentasi rollback.
 - Wajib memiliki test backward compatibility.

@@ -62,7 +62,10 @@ class CommandHandlers:
         if len(text) > 500:
             await update.message.reply_text("Teks task maksimal 500 karakter.")
             return
-        task_id = self.tasks.add(user_id, text)
+        task_id = self.tasks.add_once(user_id, text, update.update_id)
+        if task_id is None:
+            LOGGER.info("task_add_duplicate user_id=%s update_id=%s", user_id, update.update_id)
+            return
         LOGGER.info("task_added user_id=%s task_id=%s", user_id, task_id)
         await update.message.reply_text(
             f"✅ Task ditambahkan dengan ID #{task_id}.\nGunakan /list untuk melihatnya."
@@ -101,6 +104,7 @@ class CommandHandlers:
             await update.message.reply_text("ID task harus berupa angka. Contoh: /delete 3")
             return
         if not self.tasks.delete(user_id, task_id):
+            LOGGER.warning("task_delete_missed user_id=%s task_id=%s", user_id, task_id)
             await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
             return
         await update.message.reply_text(f"🗑️ Task #{task_id} berhasil dihapus.")

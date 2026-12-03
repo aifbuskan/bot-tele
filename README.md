@@ -13,6 +13,7 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 - Tanggal pembuatan task pada `/list` dan `/archive`
 - `/ask <pertanyaan>` untuk bantuan Groq AI
 - Isolasi task per user Telegram
+- Retry Telegram untuk `/add` tidak membuat task duplikat
 - Arsip otomatis bulanan
 
 Contoh `/archive`: tanpa argumen menampilkan arsip tahun berjalan; `/archive 3` atau `/archive Mar` memilih bulan Maret pada tahun berjalan; `/archive 2025 Okt` memilih Oktober 2025. Nama bulan Indonesia dan Inggris, singkatan, nomor bulan, serta format lama `YYYY-MM` didukung.
@@ -126,6 +127,8 @@ Untuk menghentikan penerimaan update Telegram:
 ```bash
 python scripts/delete_webhook.py
 ```
+
+`scripts/init_db.py` membuat tabel `processed_updates` secara additive dan idempoten; task lama tidak diubah. Untuk rollback kode, redeploy versi sebelumnya dan biarkan tabel tersebut tetap ada karena aman diabaikan. Mengirim `/add` baru tetap membuat task baru; deduplikasi hanya berlaku untuk retry dengan `update_id` Telegram yang sama.
 
 ## Pengujian
 

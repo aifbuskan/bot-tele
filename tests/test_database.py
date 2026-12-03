@@ -9,6 +9,7 @@ import pytest
 import database
 from database import (
     db_add_task,
+    db_add_task_once,
     db_archive_old_tasks,
     db_delete_task,
     db_done_task,
@@ -58,6 +59,53 @@ def test_crud_and_user_isolation(tmp_path):
     # User lain tidak dapat mengubah atau menghapus task milik user 10.
     assert not db_done_task(20, task_id, db_path)
     assert db_delete_task(10, task_id, db_path)
+    assert db_list_tasks(10, db_path=db_path) == []
+
+
+def test_add_task_once_deduplicates_telegram_update(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    first_id = db_add_task_once(10, "Task masuk", 987654, db_path)
+    duplicate_id = db_add_task_once(10, "Task masuk duplikat", 987654, db_path)
+
+    assert first_id is not None
+    assert duplicate_id is None
+    tasks = db_list_tasks(10, db_path=db_path)
+    assert len(tasks) == 1
+    assert tasks[0]["id"] == first_id
+    assert tasks[0]["task_text"] == "Task masuk"
+
+
+def test_database_init_migrates_existing_tasks_without_data_loss(tmp_path):
+    db_path = tmp_path / "todo.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE tasks ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, "
+            "task_text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', "
+            "created_at TEXT NOT NULL DEFAULT (datetime('now')), done_at TEXT)"
+        )
+        conn.execute("INSERT INTO tasks (user_id, task_text) VALUES (10, 'Task lama')")
+
+    db_init_database(db_path)
+    db_init_database(db_path)
+
+    tasks = db_list_tasks(10, db_path=db_path)
+    assert len(tasks) == 1
+    assert tasks[0]["task_text"] == "Task lama"
+    assert db_add_task_once(10, "Task baru", 987655, db_path) is not None
+
+
+def test_add_task_once_remains_deduplicated_after_task_deletion(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    task_id = db_add_task_once(10, "Task masuk", 987656, db_path)
+    assert task_id is not None
+    assert db_delete_task(10, task_id, db_path)
+
+    assert db_add_task_once(10, "Task masuk ulang", 987656, db_path) is None
     assert db_list_tasks(10, db_path=db_path) == []
 
 

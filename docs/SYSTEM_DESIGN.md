@@ -75,16 +75,17 @@ Scheduled task -> scripts/daily_job.py -> config.py / database.py
 
 ## 4. Data dan Kepemilikan
 
-SQLite menyimpan dua tabel sesuai skema pada `AGENTS.md`:
+SQLite menyimpan tabel berikut sesuai skema pada `AGENTS.md`:
 
 - `tasks`: task aktif dengan `user_id`, teks, status, waktu dibuat, dan waktu selesai.
 - `tasks_archive`: salinan task dari bulan yang sudah lewat, termasuk `original_id` dan `archived_at`.
+- `processed_updates`: ledger `update_id` Telegram yang sudah membuat task, agar retry `/add` tetap idempoten setelah restart, penghapusan, atau pengarsipan task.
 
 `id` adalah identitas task di tabel aktif. Untuk arsip, respons menggunakan `original_id`. Setiap query yang membaca atau mengubah task pengguna harus membatasi `user_id`; `/done` dan `/delete` harus membatasi `id` serta `user_id` dalam statement yang sama. Task pengguna lain dan task yang tidak ada menghasilkan respons gagal yang sama agar kepemilikan tidak terungkap.
 
 Semua koneksi dibuka per operasi, mengaktifkan foreign keys dan WAL, lalu ditutup. Statement memakai placeholder `?`. Perubahan data berjalan di transaksi; operasi arsip memindahkan dan menghapus data lama dalam satu transaksi.
 
-Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')`. `/list` dan `/archive` menampilkan tanggal pembuatan sebagai `DD-MM-YYYY`; bulan arsip tetap bersumber dari `created_at`. Tidak ada perubahan skema. Aturan pengarsipan membandingkan bulan `created_at` dengan bulan lokal SQLite (`now`, `localtime`), sesuai kontrak di `AGENTS.md`. Karena bulan dapat berbeda di sekitar tengah malam/pergantian bulan, zona waktu server harus diverifikasi terhadap zona waktu operasional yang diharapkan.
+Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')`. `/list` dan `/archive` menampilkan tanggal pembuatan sebagai `DD-MM-YYYY`; bulan arsip tetap bersumber dari `created_at`. Tabel `processed_updates` dibuat additive oleh inisialisasi skema dan tidak mengubah data task yang ada. Aturan pengarsipan membandingkan bulan `created_at` dengan bulan lokal SQLite (`now`, `localtime`), sesuai kontrak di `AGENTS.md`. Karena bulan dapat berbeda di sekitar tengah malam/pergantian bulan, zona waktu server harus diverifikasi terhadap zona waktu operasional yang diharapkan.
 
 ## 5. Alur Utama
 
@@ -103,8 +104,8 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 
 1. `/add` menggabungkan argumen, memangkas spasi, dan memvalidasi bahwa teks tersedia serta panjangnya maksimal 500 karakter.
 2. Handler mengambil `effective_user.id` dan menerapkan batas 10 penambahan dalam 60 detik per user pada proses WSGI saat ini.
-3. `database.py` menyimpan task dengan status `pending` menggunakan parameter SQL dan transaksi.
-4. Bot mengembalikan ID task baru. Log hanya menyertakan `user_id` dan ID, bukan teks.
+3. `database.py` mencatat `update_id` pada `processed_updates` dan menyimpan task berstatus `pending` dalam transaksi yang sama. Kunci utama ledger menolak update berulang tanpa membuat task kedua.
+4. Untuk update baru, bot mengembalikan ID task. Update yang sudah tercatat berhenti tanpa membuat task atau mengirim konfirmasi sukses kedua. Log tidak menyertakan teks task.
 
 ### Perintah lain
 
@@ -140,8 +141,8 @@ Webhook production dan `BASE_URL` harus HTTPS. Pendaftaran dan penghapusan webho
 ## 7. Reliability dan Trade-off
 
 - **SQLite concurrency:** WAL membantu pembaca dan penulis berjalan berdampingan, tetapi SQLite tetap memiliki satu penulis pada satu waktu. Transaksi harus singkat; jangan melakukan request jaringan saat transaksi terbuka.
-- **Retry Telegram:** Telegram dapat mengirim ulang update. `/done` secara efek data relatif aman diulang dan `/delete` tidak dapat menghapus milik user lain, tetapi pengiriman ulang `/add` dapat membuat task duplikat.
-- **Deduplikasi tahan restart:** skema yang diwajibkan tidak menyediakan tabel ledger `update_id`. Cache in-memory tidak konsisten antar-worker dan hilang saat restart, sehingga tidak memberi jaminan deduplikasi. Jika jaminan exactly-once untuk `/add` menjadi syarat, diperlukan keputusan perubahan skema/migrasi dan pembaruan dokumentasi, bukan klaim deduplikasi berbasis cache.
+- **Retry Telegram:** cache webhook in-memory menolak retry berulang pada proses yang sama. Ledger SQLite `processed_updates` memberi deduplikasi `/add` lintas restart dan worker; insert ledger dan task atomik, dan ledger tetap ada jika task dihapus atau diarsipkan.
+- **Batas deduplikasi:** hanya update Telegram dengan `update_id` yang sama dianggap retry. Pengguna yang mengirim command `/add` lagi membuat update ID baru dan task baru. Ledger bertambah satu baris per update `/add` yang berhasil dan tidak dihapus bersama task.
 - **Rate limit:** batas `/add` bersifat in-memory per proses dan reset saat restart. Ini sesuai batasan proyek, tetapi bukan pembatas terdistribusi antar-worker.
 - **Kegagalan webhook:** kesalahan internal dicatat dan request valid tetap dibalas HTTP 200 sesuai kontrak. Ini menghindari retry berulang, tetapi update yang gagal tidak otomatis diproses kembali; pantau log server.
 - **Arsip:** insert dan delete harus atomik serta mengikuti predicate bulan pada `AGENTS.md`, sehingga pemanggilan berulang tidak menggandakan arsip setelah penghapusan berhasil.

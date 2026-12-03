@@ -53,6 +53,17 @@ def db_init_database(db_path: Path | str = DB_PATH) -> None:
     # executescript menjalankan seluruh skema sekaligus dan aman diulang.
     with closing(sqlite3.connect(path)) as conn:
         conn.executescript(SCHEMA)
+        with conn:
+            db_migrate_processed_updates(conn)
+
+
+def db_migrate_processed_updates(conn: sqlite3.Connection) -> None:
+    """Tambahkan ledger update secara additive dan idempoten."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS processed_updates ("
+        "update_id INTEGER PRIMARY KEY, "
+        "processed_at TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
 
 
 @contextmanager
@@ -87,6 +98,25 @@ def db_add_task(user_id: int, task_text: str, db_path: Path | str = DB_PATH) -> 
             (user_id, task_text),
         )
         # lastrowid mengembalikan ID baris baru agar dapat ditampilkan ke user.
+        return int(cursor.lastrowid)
+
+
+def db_add_task_once(
+    user_id: int, task_text: str, telegram_update_id: int, db_path: Path | str = DB_PATH
+) -> int | None:
+    """Tambah task sekali saja untuk satu Telegram update."""
+    with db_connect(db_path) as conn:
+        receipt = conn.execute(
+            "INSERT INTO processed_updates (update_id) VALUES (?) "
+            "ON CONFLICT(update_id) DO NOTHING",
+            (telegram_update_id,),
+        )
+        if not receipt.rowcount:
+            return None
+        cursor = conn.execute(
+            "INSERT INTO tasks (user_id, task_text, status) VALUES (?, ?, 'pending')",
+            (user_id, task_text),
+        )
         return int(cursor.lastrowid)
 
 

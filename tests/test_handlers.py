@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from telegram_handlers.commands import CommandHandlers
 
@@ -84,3 +84,38 @@ def test_archive_accepts_month_name_and_custom_year(monkeypatch):
 
     assert service.month_call == (42, "2025-10")
     update.message.reply_text.assert_awaited_once_with("Tidak ada arsip untuk Okt 2025.")
+
+
+def test_delete_logs_missing_task_without_task_content(caplog):
+    service = FakeTaskService()
+    service.delete = lambda user_id, task_id: False
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    with caplog.at_level("WARNING", logger="telegram_handlers.commands"):
+        asyncio.run(handlers.cmd_delete(update, SimpleNamespace(args=["17"])))
+
+    assert "task_delete_missed user_id=42 task_id=17" in caplog.text
+    assert (
+        "Task tidak ditemukan atau bukan milik kamu."
+        in update.message.reply_text.await_args.args[0]
+    )
+
+
+def test_add_duplicate_update_does_not_confirm_or_add_again():
+    service = FakeTaskService()
+    service.add_once = Mock(return_value=None)
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        update_id=987654,
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_add(update, SimpleNamespace(args=["task", "baru"])))
+
+    service.add_once.assert_called_once_with(42, "task baru", 987654)
+    update.message.reply_text.assert_not_awaited()

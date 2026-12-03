@@ -78,6 +78,11 @@ CREATE TABLE IF NOT EXISTS tasks_archive (
     archived_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS processed_updates (
+    update_id    INTEGER PRIMARY KEY,
+    processed_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_user_status
     ON tasks(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created
@@ -91,6 +96,7 @@ Aturan:
 - Setiap operasi membuka dan menutup koneksi sendiri.
 - Operasi tulis dibungkus `with conn:`.
 - Tidak ada koneksi global SQLite.
+- `processed_updates` menyimpan `update_id` Telegram untuk mencegah retry `/add` membuat task ganda; pencatatan update dan task harus satu transaksi.
 
 ## 6. Spesifikasi Command
 
@@ -107,6 +113,7 @@ Aturan:
 
 Aturan tambahan:
 - `/list` kosong: `Belum ada task. Tambah dengan /add <teks>`.
+- `/add` hanya boleh membuat task sekali untuk satu Telegram `update_id`; command baru dari pengguna memiliki ID baru dan tetap membuat task baru.
 - `task_text` maksimal 500 karakter.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
@@ -280,6 +287,7 @@ Fungsi database publik:
 Perubahan skema:
 
 - Wajib melalui migrasi baru.
+- Pembuatan tabel `processed_updates` merupakan migrasi additive; `db_init_database()` harus mempertahankan semua tabel dan task lama.
 - Tidak boleh menghapus atau mengubah tabel lama melalui `scripts/init_db.py`.
 - Wajib diperbarui pada README dan dokumentasi rollback.
 - Wajib memiliki test backward compatibility.

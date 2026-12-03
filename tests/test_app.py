@@ -16,6 +16,22 @@ def test_healthz_returns_ok(monkeypatch):
     assert response.get_data(as_text=True) == "ok"
 
 
+def test_dashboard_serves_index_and_built_assets(tmp_path, monkeypatch):
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (tmp_path / "index.html").write_text("<main>dashboard</main>", encoding="utf-8")
+    (assets / "app.js").write_text("console.log('dashboard')", encoding="utf-8")
+    monkeypatch.setattr(app, "FRONTEND_DIST", tmp_path)
+
+    page = app.app.test_client().get("/")
+    asset = app.app.test_client().get("/assets/app.js")
+
+    assert page.status_code == 200
+    assert "dashboard" in page.get_data(as_text=True)
+    assert asset.status_code == 200
+    assert "console.log" in asset.get_data(as_text=True)
+
+
 def test_webhook_rejects_wrong_token(monkeypatch):
     monkeypatch.setattr(app, "BOT_TOKEN", "secret")
 

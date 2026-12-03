@@ -57,12 +57,12 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
     asyncio.run(handlers.cmd_list(update, SimpleNamespace()))
 
     message = update.message.reply_text.await_args.args[0]
-    assert "Semua task aktif" in message
+    assert "<b>TASK AKTIF</b>" in message
     assert "Task lama" in message
-    assert "tenggat 05-12-2025" in message
+    assert "Tenggat 05-12-2025" in message
     assert "Task baru" in message
-    assert "[30-11-2025]" in message
-    assert "[01-12-2026]" in message
+    assert "Dibuat 30-11-2025" in message
+    assert "Dibuat 01-12-2026" in message
 
 
 def test_archive_without_args_groups_all_years_and_months():
@@ -103,7 +103,7 @@ def test_archive_without_args_groups_all_years_and_months():
     assert "━━━━━━━━━━━━━━━━" in message
     assert "──── Desember ────" in message
     assert "Task &lt;selesai&gt;" in message
-    assert "tenggat 05-01-2027" in message
+    assert "Tenggat 05-01-2027" in message
     update.message.reply_text.assert_awaited_once()
 
 
@@ -168,7 +168,9 @@ def test_edit_updates_task_text_for_user():
     asyncio.run(handlers.cmd_edit(update, SimpleNamespace(args=["7", "Tugas", "baru"])))
 
     service.edit.assert_called_once_with(42, 7, "Tugas baru")
-    update.message.reply_text.assert_awaited_once_with("✏️ Task #7 berhasil diperbarui.")
+    update.message.reply_text.assert_awaited_once_with(
+        "✏️ Task <b>#7</b> berhasil diperbarui.", parse_mode="HTML"
+    )
 
 
 def test_edit_reports_task_not_owned():
@@ -206,9 +208,12 @@ def test_stats_reports_active_and_archived_counts():
     asyncio.run(handlers.cmd_stats(update, SimpleNamespace()))
 
     message = update.message.reply_text.await_args.args[0]
-    assert "Aktif: 5" in message
-    assert "Arsip: 9" in message
-    assert "Selesai sepanjang waktu: 8" in message
+    assert "<b>AKTIF</b>" in message
+    assert "Jumlah      <b>5</b>" in message
+    assert "<b>ARSIP</b>" in message
+    assert "Jumlah      <b>9</b>" in message
+    assert "Progres selesai: <b>57%</b>" in message
+    assert "8/14 task" in message
 
 
 def test_note_saves_entry_with_configured_local_date(monkeypatch):
@@ -230,7 +235,8 @@ def test_note_saves_entry_with_configured_local_date(monkeypatch):
 
     service.add_daily_note.assert_called_once_with(42, "2026-12-03", "Hari yang baik")
     update.message.reply_text.assert_awaited_once_with(
-        "📝 Catatan tersimpan untuk 03-12-2026 (#15)."
+        "✨ <b>CATATAN TERSIMPAN</b>\n━━━━━━━━━━━━━━━━\n🗓 03-12-2026  ·  ID <b>#15</b>",
+        parse_mode="HTML",
     )
 
 
@@ -238,8 +244,8 @@ def test_note_shows_entries_for_requested_date():
     service = FakeTaskService()
     service.list_daily_notes = Mock(
         return_value=[
-            {"note_text": "Catatan kedua"},
-            {"note_text": "Catatan pertama"},
+            {"id": 8, "note_text": "Catatan kedua"},
+            {"id": 7, "note_text": "Catatan pertama"},
         ]
     )
     handlers = CommandHandlers(service)
@@ -252,8 +258,44 @@ def test_note_shows_entries_for_requested_date():
 
     service.list_daily_notes.assert_called_once_with(42, "2026-12-02")
     message = update.message.reply_text.await_args.args[0]
-    assert "Catatan 02-12-2026" in message
+    assert "CATATAN HARIAN · 02-12-2026" in message
+    assert "<b>#7</b> · Catatan pertama" in message
+    assert "<b>#8</b> · Catatan kedua" in message
     assert message.index("Catatan pertama") < message.index("Catatan kedua")
+
+
+def test_note_edit_uses_note_id_and_new_text():
+    service = FakeTaskService()
+    service.edit_daily_note = Mock(return_value=True)
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["edit", "19", "Teks", "baru"])))
+
+    service.edit_daily_note.assert_called_once_with(42, 19, "Teks baru")
+    update.message.reply_text.assert_awaited_once_with(
+        "✏️ Catatan <b>#19</b> diperbarui.", parse_mode="HTML"
+    )
+
+
+def test_note_delete_rejects_note_owned_by_another_user():
+    service = FakeTaskService()
+    service.delete_daily_note = Mock(return_value=False)
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["delete", "19"])))
+
+    service.delete_daily_note.assert_called_once_with(42, 19)
+    update.message.reply_text.assert_awaited_once_with(
+        "Catatan tidak ditemukan atau bukan milik kamu."
+    )
 
 
 def test_add_duplicate_update_does_not_confirm_or_add_again():
@@ -295,7 +337,12 @@ def test_add_splits_comma_separated_tasks_and_reports_ids():
         42, ["task1", "task2", "task3"], 987655, due_date=None
     )
     update.message.reply_text.assert_awaited_once_with(
-        "✅ 3 task ditambahkan: #11, #12, #13.\nGunakan /list untuk melihatnya."
+        "✨ <b>TASK DITAMBAHKAN</b>\n"
+        "━━━━━━━━━━━━━━━━\n"
+        "📌 Jumlah: <b>3</b>\n"
+        "🆔 ID: #11, #12, #13\n\n"
+        "Ketik /list untuk melihat daftar lengkap.",
+        parse_mode="HTML",
     )
 
 
@@ -320,7 +367,13 @@ def test_add_applies_optional_due_date_to_batch():
         42, ["task1", "task2"], 987657, due_date="2026-12-10"
     )
     update.message.reply_text.assert_awaited_once_with(
-        "✅ 2 task ditambahkan: #11, #12. Tenggat: 2026-12-10.\nGunakan /list untuk melihatnya."
+        "✨ <b>TASK DITAMBAHKAN</b>\n"
+        "━━━━━━━━━━━━━━━━\n"
+        "📌 Jumlah: <b>2</b>\n"
+        "🆔 ID: #11, #12\n"
+        "⏰ Tenggat bersama: <b>2026-12-10</b>\n\n"
+        "Ketik /list untuk melihat daftar lengkap.",
+        parse_mode="HTML",
     )
 
 

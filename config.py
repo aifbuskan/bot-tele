@@ -1,8 +1,10 @@
 """Konfigurasi aplikasi bot Telegram."""
 
 # Modul ini memuat variabel lingkungan yang dibutuhkan oleh seluruh aplikasi.
+import hashlib
 import logging
 import os
+import secrets
 from pathlib import Path
 
 # python-dotenv digunakan untuk membaca file rahasia .env.
@@ -16,11 +18,30 @@ load_dotenv(BASE_DIR / ".env")
 
 # Token bot Telegram. Harus diisi dengan token asli dari BotFather.
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+TELEGRAM_BOT_USERNAME = os.getenv("TELEGRAM_BOT_USERNAME", "").lstrip("@")
 # Kredensial AI opsional; prompt dikirim hanya setelah pengguna memakai /ask.
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 # URL publik aplikasi, dipakai oleh scheduled task keep-alive.
 BASE_URL = os.getenv("BASE_URL", "").rstrip("/")
+FLASK_SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "")
+if not FLASK_SECRET_KEY and BOT_TOKEN:
+    FLASK_SECRET_KEY = hashlib.sha256(f"{BOT_TOKEN}:dashboard-session".encode()).hexdigest()
+if not FLASK_SECRET_KEY:
+    FLASK_SECRET_KEY = secrets.token_urlsafe(48)
+DASHBOARD_ORIGINS = tuple(
+    origin.strip().rstrip("/")
+    for origin in os.getenv(
+        "DASHBOARD_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+)
+SESSION_COOKIE_SECURE = os.getenv(
+    "SESSION_COOKIE_SECURE", "true" if BASE_URL.startswith("https://") else "false"
+).lower() in {"1", "true", "yes"}
+SESSION_COOKIE_SAMESITE = os.getenv(
+    "SESSION_COOKIE_SAMESITE", "None" if SESSION_COOKIE_SECURE else "Lax"
+)
 # Lokasi SQLite. Relative path dipetakan terhadap root proyek.
 DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "data" / "todo.db")))
 if not DB_PATH.is_absolute():

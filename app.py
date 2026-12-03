@@ -3,19 +3,61 @@
 import asyncio
 import logging
 import threading
+from datetime import timedelta
+from pathlib import Path
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, request, send_from_directory
 from telegram import Update
 
-from config import BOT_TOKEN
+from api import api as dashboard_api
+from config import (
+    BOT_TOKEN,
+    FLASK_SECRET_KEY,
+    SESSION_COOKIE_SAMESITE,
+    SESSION_COOKIE_SECURE,
+)
 from database import db_init_database
 from services.update_deduplicator import UpdateDeduplicator
 from telegram_handlers.application import build_application
 
 LOGGER = logging.getLogger(__name__)
 app = Flask(__name__)
+app.secret_key = FLASK_SECRET_KEY
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE=SESSION_COOKIE_SAMESITE,
+    SESSION_COOKIE_SECURE=SESSION_COOKIE_SECURE,
+    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+)
+app.register_blueprint(dashboard_api)
+FRONTEND_DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 
 db_init_database()
+
+
+@app.after_request
+def add_dashboard_cors_headers(response: Response) -> Response:
+    """Allow credentialed dashboard requests only from configured origins."""
+    origin = request.headers.get("Origin", "").rstrip("/")
+    if request.path.startswith("/api/") and origin and origin in dashboard_api_origins():
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-CSRF-Token"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
+        response.headers.add("Vary", "Origin")
+    return response
+
+
+def dashboard_api_origins() -> set[str]:
+    """Return the exact origin allowlist used by dashboard login and CSRF."""
+    from config import BASE_URL, DASHBOARD_ORIGINS
+
+    origins = set(DASHBOARD_ORIGINS)
+    if BASE_URL:
+        origins.add(BASE_URL)
+    return origins
+
+
 telegram_application = None
 application_lock = threading.Lock()
 processing_lock = threading.Lock()
@@ -58,6 +100,21 @@ def process_in_background(application, update: Update) -> None:
 def healthz():
     """Endpoint kesehatan untuk keep-alive."""
     return "ok", 200
+
+
+@app.get("/")
+def dashboard():
+    """Serve the built React dashboard when it is available."""
+    index_file = FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        return "Dashboard not built. Run `npm run build` in frontend/.", 503
+    return send_from_directory(FRONTEND_DIST, "index.html")
+
+
+@app.get("/assets/<path:filename>")
+def dashboard_asset(filename: str):
+    """Serve Vite-built static assets without touching webhook routes."""
+    return send_from_directory(FRONTEND_DIST / "assets", filename)
 
 
 @app.post("/webhook/<token>")

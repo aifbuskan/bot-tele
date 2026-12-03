@@ -13,8 +13,10 @@ from database import (
     db_add_task_once,
     db_add_tasks_once,
     db_archive_old_tasks,
+    db_delete_daily_note,
     db_delete_task,
     db_done_task,
+    db_edit_daily_note,
     db_edit_task,
     db_get_task_stats,
     db_init_database,
@@ -372,6 +374,19 @@ def test_daily_notes_are_scoped_by_user_and_date(tmp_path):
     assert [note["note_text"] for note in notes] == ["Catatan kedua", "Catatan pertama"]
     assert [note["id"] for note in notes] == [second_id, first_id]
     assert db_list_daily_notes(20, "2026-12-03", db_path)[0]["note_text"] == "User lain"
+
+
+def test_daily_note_edit_and_delete_enforce_ownership(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    note_id = db_add_daily_note(10, "2026-12-03", "Catatan awal", db_path)
+
+    assert not db_edit_daily_note(20, note_id, "Diubah user lain", db_path)
+    assert db_edit_daily_note(10, note_id, "Catatan diperbarui", db_path)
+    assert db_list_daily_notes(10, "2026-12-03", db_path)[0]["note_text"] == "Catatan diperbarui"
+    assert not db_delete_daily_note(20, note_id, db_path)
+    assert db_delete_daily_note(10, note_id, db_path)
+    assert db_list_daily_notes(10, "2026-12-03", db_path) == []
 
 
 def test_archive_month_includes_active_and_archived_tasks(tmp_path):

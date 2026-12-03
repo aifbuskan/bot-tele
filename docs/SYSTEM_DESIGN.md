@@ -50,6 +50,8 @@ flowchart LR
 
 Aplikasi web dan scheduled task memakai konfigurasi serta file SQLite yang sama. Scheduled task mengirim satu request ke `/healthz`, lalu meminta lapisan database mengarsipkan task bulan lama. Tidak ada koneksi database global atau koneksi langsung dari handler.
 
+Dashboard React dibangun dengan Vite dan file `frontend/dist` disajikan oleh Flask. Login memakai Telegram Login Widget; backend memverifikasi HMAC Telegram, menyimpan identitas pada session cookie HttpOnly, dan mengharuskan CSRF token untuk mutasi. Semua query dashboard memakai ID Telegram dari session.
+
 ## 3. Batas Modul
 
 | Modul | Tanggung jawab | Tidak boleh melakukan |
@@ -117,7 +119,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 - `/edit <id> <teks>` memvalidasi ID dan panjang teks, lalu mengubah hanya task aktif milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.
 - `/stats` menghitung jumlah task aktif dan arsip per status untuk user pemanggil.
-- `/note <teks>` menyimpan catatan pada tanggal di zona `TZ`; `/note` membaca hari ini, sedangkan `/note YYYY-MM-DD` membaca tanggal lain. Beberapa catatan per hari diperbolehkan.
+- `/note <teks>` menyimpan catatan pada tanggal di zona `TZ`; `/note` membaca hari ini, sedangkan `/note YYYY-MM-DD` membaca tanggal lain dan menampilkan ID catatan. `/note edit <id> <teks>` dan `/note delete <id>` memutasi catatan hanya jika dimiliki user pemanggil. Beberapa catatan per hari diperbolehkan.
 - `/archive` tanpa argumen menampilkan task aktif dan arsip lintas tahun dalam kelompok tahun/bulan, terbaru lebih dulu, dengan pemisah visual. `/archive [tahun] [bulan]` memfilter periode; nomor/nama bulan tanpa tahun memakai tahun berjalan. Format lama `YYYY-MM` tetap didukung. Query hanya membaca data user tersebut.
 - `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, mengambil hanya task user tersebut pada bulan aktif, memberi pemberitahuan, lalu memanggil Groq di thread terpisah agar event loop tidak terblokir.
 - `/start`, `/help`, dan `/ping` tidak mengubah database.

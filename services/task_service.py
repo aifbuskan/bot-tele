@@ -9,8 +9,10 @@ from database import (
     db_add_task_once,
     db_add_tasks_once,
     db_archive_old_tasks,
+    db_delete_daily_note,
     db_delete_task,
     db_done_task,
+    db_edit_daily_note,
     db_edit_task,
     db_get_task_stats,
     db_list_all_archive,
@@ -73,6 +75,14 @@ class TaskService:
     def list_daily_notes(self, user_id: int, note_date: str) -> list[dict[str, Any]]:
         """List one user's notes for a date."""
         return db_list_daily_notes(user_id, note_date, *self._path_args())
+
+    def edit_daily_note(self, user_id: int, note_id: int, text: str) -> bool:
+        """Edit one note only when it belongs to the user."""
+        return db_edit_daily_note(user_id, note_id, text, *self._path_args())
+
+    def delete_daily_note(self, user_id: int, note_id: int) -> bool:
+        """Delete one note only when it belongs to the user."""
+        return db_delete_daily_note(user_id, note_id, *self._path_args())
 
     def delete(self, user_id: int, task_id: int) -> bool:
         """Delete a task only when it belongs to the user."""

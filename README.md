@@ -6,10 +6,11 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 
 ## Fitur
 
+- Dashboard React dengan login Telegram terverifikasi untuk task, arsip, statistik, dan jurnal
 - `/start`, `/help`
 - `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
 - `/stats` untuk ringkasan task aktif dan arsip
-- `/note <teks>` untuk catatan harian; `/note` membaca hari ini dan `/note YYYY-MM-DD` membaca tanggal tertentu
+- `/note <teks>` menambah catatan; `/note` membaca hari ini, `/note YYYY-MM-DD` membaca tanggal tertentu, `/note edit <id> <teks>` mengubah, dan `/note delete <id>` menghapus
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
 - `/archive [tahun] [bulan]` untuk semua arsip tahun ini, bulan tertentu, atau tahun kustom
 - Tanggal pembuatan task pada `/list` dan `/archive`
@@ -26,6 +27,27 @@ Tambahkan `--due YYYY-MM-DD` di akhir command untuk menetapkan tenggat yang sama
 
 `/ask` mengirim prompt, maksimal 30 task pending bulan berjalan, dan semua task selesai pengguna (termasuk arsip) ke Groq agar saran lebih relevan. Bot memberi tahu sebelum mengirim; data pengguna lain tidak disertakan.
 
+## Dashboard API
+
+Dashboard memakai Login Widget Telegram dan memverifikasi signature serta umur `auth_date` di server. Session menggunakan cookie HttpOnly; semua perubahan data memerlukan token CSRF. API tidak menerima `user_id` dari browser, melainkan mengambilnya dari identitas Telegram yang sudah diverifikasi.
+
+- `GET /api/me`, `POST /api/auth/telegram`, `POST /api/auth/logout`
+- `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/<id>`
+- `GET /api/archive`, `GET /api/stats`
+- `GET/POST /api/notes`, `PATCH/DELETE /api/notes/<id>`
+
+Siapkan domain bot di BotFather dengan `/setdomain`. Jangan gunakan `FLASK_SECRET_KEY` placeholder di produksi; buat secret acak stabil dan masukkan origin publik yang tepat ke `DASHBOARD_ORIGINS`.
+
+### Deploy frontend di Vercel dan API di PythonAnywhere
+
+1. Pada Vercel, buka **Project Settings → Deployment Protection**. Pastikan deployment production yang digunakan publik dan tidak dialihkan ke Vercel SSO. Error asset yang berakhir di `vercel.com/sso-api` berarti proteksi Vercel sedang menangkap file JavaScript; API CORS tidak dapat memperbaiki redirect asset tersebut. Jangan membuka preview deployment privat; gunakan production domain yang memang ingin dipublikasikan.
+2. Tambahkan `VITE_API_BASE_URL=https://<user>.pythonanywhere.com` sebagai environment variable Vercel untuk Production, lalu redeploy agar URL API masuk ke build frontend.
+3. Di `.env` PythonAnywhere, masukkan origin Vercel production ke `DASHBOARD_ORIGINS`, dan set `SESSION_COOKIE_SECURE=true` serta `SESSION_COOKIE_SAMESITE=None`. Reload Flask setelah perubahan.
+4. Di BotFather, jalankan `/setdomain` dan gunakan hostname Vercel production yang sama. Pastikan `TELEGRAM_BOT_USERNAME` sesuai username bot tanpa `@`.
+5. Buka kembali domain production, bukan URL preview dengan deployment protection. `/api/me` pada API PythonAnywhere harus menjawab JSON, dan login Telegram baru bisa dilakukan setelah bundle JS terbuka serta konfigurasi domain beres.
+
+Untuk menghindari cookie lintas-site pihak ketiga diblokir browser, opsi paling stabil adalah menyajikan `frontend/dist` dari Flask pada domain yang sama dengan API. Jika frontend tetap di Vercel, browser perlu mengizinkan cookie lintas-site untuk API PythonAnywhere.
+
 ## Pengembangan Lokal
 
 ```bash
@@ -34,6 +56,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 python scripts/init_db.py
+cd frontend && npm install && npm run build && cd ..
 pytest -q
 ruff check .
 ruff format .
@@ -44,6 +67,15 @@ Untuk menjalankan Flask lokal:
 ```bash
 flask --app app run --debug
 ```
+
+Untuk mengembangkan React dengan hot reload, jalankan Flask pada port 5000 lalu di terminal lain:
+
+```bash
+cd frontend
+npm run dev
+```
+
+Buka `http://localhost:5173`; Vite meneruskan `/api` ke Flask. Build production disajikan Flask di `/` setelah `npm run build` menghasilkan `frontend/dist`.
 
 Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah setelah deploy.
 
@@ -71,6 +103,10 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
 
     ```dotenv
     BOT_TOKEN=<token nyata dari BotFather>
+    TELEGRAM_BOT_USERNAME=<username bot tanpa @>
+    FLASK_SECRET_KEY=<secret acak kuat minimal 32 karakter>
+    DASHBOARD_ORIGINS=https://jbook.pythonanywhere.com
+    SESSION_COOKIE_SECURE=true
     BASE_URL=https://jbook.pythonanywhere.com
     DB_PATH=data/todo.db
     LOG_LEVEL=INFO
@@ -91,7 +127,9 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
     Jangan masukkan titik tiga `...`, tanda `< >`, kutip, atau nama akun sebagai token. Token didapat dari `@BotFather` melalui `/newbot` atau `/token`.
     Untuk mengaktifkan `/ask`, isi `GROQ_API_KEY` dari dashboard Groq. API key jangan dimasukkan ke Git atau log. Tanpa key, semua command to-do tetap berjalan dan `/ask` memberi pesan konfigurasi.
 
-5. Jalankan `python scripts/init_db.py`.
+    Di BotFather, jalankan `/setdomain` dan pilih bot, lalu set domain dashboard (misalnya `jbook.pythonanywhere.com`). Login widget Telegram tidak akan berfungsi sebelum domain ini diotorisasi. Gunakan `TELEGRAM_BOT_USERNAME` tanpa `@`, secret acak stabil pada `FLASK_SECRET_KEY`, dan origin dashboard yang persis pada `DASHBOARD_ORIGINS`.
+
+5. Build frontend pada mesin lokal dengan Node.js 20+ (`cd frontend && npm ci && npm run build`), lalu upload direktori `frontend/dist` bersama proyek. Jalankan `python scripts/init_db.py`.
 6. Buat Web App manual. Buka `/var/www/<domain>_wsgi.py`, hapus semua isi lama, lalu salin blok berikut:
 
     ```python
@@ -111,7 +149,7 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
 
     Setiap baris tanpa indentasi harus dimulai pada kolom 1. Jangan gabungkan dengan `jbook.settings` atau `get_wsgi_application()`.
 
-7. Reload web app, lalu buka `/healthz`; respons harus `200 ok`.
+7. Reload web app, lalu buka `/healthz`; respons harus `200 ok`. Dashboard tersedia pada `/`.
 8. Jalankan manual:
 
     ```bash
@@ -169,6 +207,8 @@ Kode dipisahkan berdasarkan tanggung jawab agar mudah dikembangkan:
 - `database.py`: satu-satunya modul yang memiliki koneksi dan SQL SQLite.
 - `ai_service.py`: klien Groq tanpa database atau objek Telegram.
 - `app.py`: HTTP Flask dan kontrak webhook.
+- `api.py`: login Telegram terverifikasi, session/CSRF, dan API data dashboard.
+- `frontend/`: React/Vite dashboard dan build production yang disajikan Flask.
 - `bot_handlers.py`: facade kompatibilitas untuk import lama.
 
 Arah dependency:

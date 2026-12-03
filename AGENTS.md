@@ -16,6 +16,7 @@ Bot Telegram yang mencatat to-do list per user, menyimpan ke SQLite, dan mengars
 | Bahasa | Python 3.10+ |
 | Bot lib | `python-telegram-bot>=20` |
 | Web framework | Flask |
+| Dashboard | React + Vite, served as static build by Flask |
 | DB | SQLite (`data/todo.db`) |
 | Mode update | **Webhook**, bukan polling |
 | Scheduler | Satu scheduled task harian |
@@ -32,15 +33,18 @@ Bot Telegram yang mencatat to-do list per user, menyimpan ke SQLite, dan mengars
 ## 3. Arsitektur
 
 `Telegram -> Flask /webhook/<token> -> Update -> bot_handlers -> database -> SQLite`.
+`Browser -> Flask /api -> Telegram login verification -> session -> database -> SQLite`.
 
 `Scheduled Task -> scripts/daily_job.py -> keep-alive + arsip bulanan`.
 
 ## 4. Struktur Repo
 
-- `app.py`: Flask app, webhook route, health check.
+- `app.py`: Flask app, webhook route, health check, dan serving build dashboard.
+- `api.py`: API dashboard, verifikasi signature Telegram, session, CSRF, dan data user.
 - `bot_handlers.py`: satu fungsi per command dan dispatcher wiring.
 - `ai_service.py`: integrasi Groq Chat Completions; hanya menerima prompt yang disampaikan eksplisit lewat `/ask`.
 - `database.py`: satu-satunya modul yang boleh mengimpor `sqlite3`.
+- `frontend/`: React/Vite dashboard; request API mengambil `user_id` dari session, bukan body/query browser.
 - `config.py`: environment variables dan konstanta.
 - `scripts/init_db.py`: inisialisasi DB idempoten.
 - `scripts/set_webhook.py`: registrasi webhook manual.
@@ -128,7 +132,7 @@ Aturan:
 | `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
 | `/delete` | `<id>` | Hapus task milik user |
 | `/stats` | — | Ringkasan task aktif dan arsip |
-| `/note` | `[teks atau YYYY-MM-DD]` | Simpan catatan hari ini; tanpa argumen tampilkan catatan hari ini, tanggal menampilkan catatan tanggal tersebut |
+| `/note` | `[teks atau YYYY-MM-DD]`, `edit <id> <teks>`, `delete <id>` | Tambah, tampilkan, ubah, atau hapus catatan milik user |
 | `/archive` | `[tahun] [bulan]` | Tanpa argumen tampilkan semua arsip dikelompokkan per tahun dan bulan; filter tahun/bulan opsional |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
 
@@ -141,7 +145,7 @@ Aturan tambahan:
 - `/add task1, task2 --due 2026-12-10` memberi tenggat sama kepada semua task dalam satu command; format harus `YYYY-MM-DD`.
 - `/edit <id> <teks>` hanya mengubah task aktif milik user; teks maksimal 500 karakter.
 - `/stats` menghitung task pending/selesai yang aktif dan diarsipkan milik user.
-- `/note <teks>` menambahkan catatan bertanggal lokal; beberapa catatan per hari didukung. `/note` menampilkan catatan hari ini dan `/note YYYY-MM-DD` menampilkan tanggal tertentu. Catatan maksimal 3000 karakter.
+- `/note <teks>` menambahkan catatan bertanggal lokal; beberapa catatan per hari didukung. `/note` menampilkan catatan hari ini dan `/note YYYY-MM-DD` menampilkan tanggal tertentu dengan ID catatan. `/note edit <id> <teks>` mengubah catatan dan `/note delete <id>` menghapusnya; semua operasi membatasi `user_id`. Catatan maksimal 3000 karakter.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
 - `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. `/archive 2026` memilih semua arsip tahun 2026. Format lama `YYYY-MM` tetap diterima.
@@ -326,6 +330,8 @@ Perubahan skema:
 ## 20. Keamanan
 
 - `.env` tidak boleh dikomit dan tidak boleh dicetak ke log.
+- Dashboard hanya menerima login Telegram dengan signature terverifikasi dan `auth_date` terbaru; API mengambil `user_id` dari session, tidak dari request data.
+- Perubahan data dashboard wajib memeriksa CSRF token dan Origin allowlist.
 - Token Telegram tidak boleh muncul dalam URL yang disimpan sebagai log aplikasi.
 - HTTPS wajib pada `BASE_URL` dan webhook production.
 - `.env.example` hanya memakai placeholder; jangan menyimpan token asli.

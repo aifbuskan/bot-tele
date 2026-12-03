@@ -36,7 +36,7 @@ class CommandHandlers:
             "/edit <id> <teks> — ubah task\n"
             "/delete <id> — hapus task\n"
             "/stats — ringkasan task\n"
-            "/note <teks> — simpan catatan harian\n"
+            "/note <teks> — simpan; /note edit atau delete — kelola catatan\n"
             "/archive [tahun] [bulan] — lihat arsip semua tahun\n"
             "/ask <pertanyaan> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
             "/help — tampilkan bantuan"
@@ -53,7 +53,8 @@ class CommandHandlers:
             "<b>/delete &lt;id&gt;</b> — hapus task\n"
             "<b>/stats</b> — ringkasan task aktif dan arsip\n"
             "<b>/note &lt;teks&gt;</b> — simpan catatan hari ini; /note untuk melihat, "
-            "/note YYYY-MM-DD untuk tanggal tertentu\n"
+            "/note YYYY-MM-DD untuk tanggal tertentu; /note edit &lt;id&gt; &lt;teks&gt; "
+            "atau /note delete &lt;id&gt; untuk mengubah/menghapus\n"
             "<b>/archive [tahun] [bulan]</b> — tanpa argumen tampilkan semua tahun "
             "per bulan; bulan bisa angka/nama, tahun opsional\n"
             "<b>/ask &lt;pertanyaan&gt;</b> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
@@ -109,10 +110,14 @@ class CommandHandlers:
             return
         LOGGER.info("tasks_added user_id=%s count=%s", user_id, len(task_ids))
         id_list = ", ".join(f"#{task_id}" for task_id in task_ids)
-        deadline_note = f" Tenggat: {due_date}." if due_date else ""
+        deadline_note = f"\n⏰ Tenggat bersama: <b>{due_date}</b>" if due_date else ""
         await update.message.reply_text(
-            f"✅ {len(task_ids)} task ditambahkan: {id_list}.{deadline_note}\n"
-            "Gunakan /list untuk melihatnya."
+            "✨ <b>TASK DITAMBAHKAN</b>\n"
+            "━━━━━━━━━━━━━━━━\n"
+            f"📌 Jumlah: <b>{len(task_ids)}</b>\n"
+            f"🆔 ID: {id_list}{deadline_note}\n\n"
+            "Ketik /list untuk melihat daftar lengkap.",
+            parse_mode="HTML",
         )
 
     async def cmd_list(self, update: Update, context) -> None:
@@ -121,13 +126,13 @@ class CommandHandlers:
         if not tasks:
             await update.message.reply_text("Belum ada task. Tambah dengan /add <teks>")
             return
-        lines = ["📋 Semua task aktif:"]
+        lines = ["📋 <b>TASK AKTIF</b>", "━━━━━━━━━━━━━━━━"]
         for task in tasks:
             status = "✅" if task["status"] == "done" else "⬜"
             lines.append(
-                f"{status} #{task['id']} [{format_task_date(task['created_at'])}]"
-                f"{_format_due_date(task.get('due_date'))} "
-                f"{html.escape(task['task_text'])}"
+                f"{status} <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
+                f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                f"{_format_due_date(task.get('due_date'))}"
             )
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
@@ -140,7 +145,9 @@ class CommandHandlers:
         if not self.tasks.mark_done(user_id, task_id):
             await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
             return
-        await update.message.reply_text(f"✅ Task #{task_id} berhasil ditandai selesai.")
+        await update.message.reply_text(
+            f"✅ Task <b>#{task_id}</b> ditandai selesai.", parse_mode="HTML"
+        )
 
     async def cmd_edit(self, update: Update, context) -> None:
         """Edit teks task aktif milik pengguna."""
@@ -163,7 +170,9 @@ class CommandHandlers:
         if not self.tasks.edit(user_id, task_id, text):
             await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
             return
-        await update.message.reply_text(f"✏️ Task #{task_id} berhasil diperbarui.")
+        await update.message.reply_text(
+            f"✏️ Task <b>#{task_id}</b> berhasil diperbarui.", parse_mode="HTML"
+        )
 
     async def cmd_delete(self, update: Update, context) -> None:
         user_id = update.effective_user.id
@@ -175,7 +184,9 @@ class CommandHandlers:
             LOGGER.warning("task_delete_missed user_id=%s task_id=%s", user_id, task_id)
             await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
             return
-        await update.message.reply_text(f"🗑️ Task #{task_id} berhasil dihapus.")
+        await update.message.reply_text(
+            f"🗑️ Task <b>#{task_id}</b> berhasil dihapus.", parse_mode="HTML"
+        )
 
     async def cmd_stats(self, update: Update, context) -> None:
         """Tampilkan jumlah task aktif dan yang sudah diarsipkan."""
@@ -183,19 +194,71 @@ class CommandHandlers:
         active_total = stats["active_pending"] + stats["active_done"]
         archive_total = stats["archive_pending"] + stats["archive_done"]
         completed_total = stats["active_done"] + stats["archive_done"]
+        total = active_total + archive_total
+        progress = round(completed_total * 100 / total) if total else 0
+        bar_filled = round(progress / 10)
+        progress_bar = "█" * bar_filled + "░" * (10 - bar_filled)
         await update.message.reply_text(
-            "📊 Ringkasan task\n"
-            f"Aktif: {active_total} (⬜ {stats['active_pending']} tertunda, "
-            f"✅ {stats['active_done']} selesai)\n"
-            f"Arsip: {archive_total} (⬜ {stats['archive_pending']} tertunda, "
-            f"✅ {stats['archive_done']} selesai)\n"
-            f"Selesai sepanjang waktu: {completed_total}"
+            "📊 <b>RINGKASAN TASK</b>\n"
+            "━━━━━━━━━━━━━━━━\n"
+            "<b>AKTIF</b>\n"
+            f"⬜ Tertunda  <b>{stats['active_pending']}</b>\n"
+            f"✅ Selesai   <b>{stats['active_done']}</b>\n"
+            f"Jumlah      <b>{active_total}</b>\n\n"
+            "<b>ARSIP</b>\n"
+            f"⬜ Tertunda  <b>{stats['archive_pending']}</b>\n"
+            f"✅ Selesai   <b>{stats['archive_done']}</b>\n"
+            f"Jumlah      <b>{archive_total}</b>\n\n"
+            f"🎯 Progres selesai: <b>{progress}%</b>\n"
+            f"<code>{progress_bar}</code>  {completed_total}/{total} task",
+            parse_mode="HTML",
         )
 
     async def cmd_note(self, update: Update, context) -> None:
         """Simpan catatan harian atau tampilkan catatan berdasarkan tanggal."""
         user_id = update.effective_user.id
-        text = " ".join(context.args).strip()
+        args = list(context.args)
+        action = args[0].lower() if args else ""
+        if action in {"edit", "delete"}:
+            if len(args) < 2:
+                await update.message.reply_text(
+                    "Gunakan: /note edit <id> <teks> atau /note delete <id>"
+                )
+                return
+            note_id = parse_task_id(args[1])
+            if note_id is None:
+                await update.message.reply_text("ID catatan harus berupa angka.")
+                return
+            if action == "delete":
+                if len(args) != 2:
+                    await update.message.reply_text("Gunakan: /note delete <id>")
+                    return
+                if not self.tasks.delete_daily_note(user_id, note_id):
+                    await update.message.reply_text(
+                        "Catatan tidak ditemukan atau bukan milik kamu."
+                    )
+                    return
+                await update.message.reply_text(
+                    f"🗑️ Catatan <b>#{note_id}</b> dihapus.", parse_mode="HTML"
+                )
+                return
+
+            note_text = " ".join(args[2:]).strip()
+            if not note_text:
+                await update.message.reply_text("Gunakan: /note edit <id> <teks baru>")
+                return
+            if len(note_text) > 3000:
+                await update.message.reply_text("Catatan maksimal 3000 karakter.")
+                return
+            if not self.tasks.edit_daily_note(user_id, note_id, note_text):
+                await update.message.reply_text("Catatan tidak ditemukan atau bukan milik kamu.")
+                return
+            await update.message.reply_text(
+                f"✏️ Catatan <b>#{note_id}</b> diperbarui.", parse_mode="HTML"
+            )
+            return
+
+        text = " ".join(args).strip()
         requested_date = _parse_note_date(text) if text else None
         if not text or requested_date is not None:
             note_date = requested_date or datetime.now(ZoneInfo(TZ)).date()
@@ -205,11 +268,11 @@ class CommandHandlers:
                     f"Belum ada catatan untuk {note_date.strftime('%d-%m-%Y')}."
                 )
                 return
-            lines = [f"📝 Catatan {note_date.strftime('%d-%m-%Y')}"]
-            for index, note in enumerate(reversed(notes), start=1):
-                lines.append(f"{index}. {note['note_text']}")
+            lines = [f"📝 <b>CATATAN HARIAN · {note_date.strftime('%d-%m-%Y')}</b>"]
+            for note in reversed(notes):
+                lines.append(f"📝 <b>#{note['id']}</b> · {html.escape(note['note_text'])}")
             for message in _chunk_message_lines(lines[0], lines[1:]):
-                await update.message.reply_text(message)
+                await update.message.reply_text(message, parse_mode="HTML")
             return
 
         if len(text) > 3000:
@@ -218,7 +281,10 @@ class CommandHandlers:
         note_date = datetime.now(ZoneInfo(TZ)).date()
         note_id = self.tasks.add_daily_note(user_id, note_date.isoformat(), text)
         await update.message.reply_text(
-            f"📝 Catatan tersimpan untuk {note_date.strftime('%d-%m-%Y')} (#{note_id})."
+            "✨ <b>CATATAN TERSIMPAN</b>\n"
+            "━━━━━━━━━━━━━━━━\n"
+            f"🗓 {note_date.strftime('%d-%m-%Y')}  ·  ID <b>#{note_id}</b>",
+            parse_mode="HTML",
         )
 
     async def cmd_archive(self, update: Update, context) -> None:
@@ -230,7 +296,7 @@ class CommandHandlers:
                 await update.message.reply_text("Belum ada arsip yang tersimpan.")
                 return
 
-            lines = ["🗄️ <b>ARSIP SEMUA TAHUN</b>"]
+            lines = ["🗄️ <b>ARSIP TASK</b>", "Menampilkan semua tahun · terbaru dahulu"]
             previous_year = None
             previous_period = None
             for task in tasks:
@@ -238,17 +304,17 @@ class CommandHandlers:
                 month = int(task["created_at"][5:7])
                 period = (year, month)
                 if year != previous_year:
-                    lines.extend(["", "━━━━━━━━━━━━━━━━", f"📅 <b>{year}</b>"])
+                    lines.extend(["", "━━━━━━━━━━━━━━━━", f"📅 <b>TAHUN {year}</b>"])
                     previous_year = year
                 if period != previous_period:
                     lines.append(f"──── {ARCHIVE_MONTH_NAMES[month - 1]} ────")
                     previous_period = period
                 status = "✅" if task["status"] == "done" else "⬜"
                 lines.append(
-                    f"{status} #{task['original_id']} "
-                    f"[{format_task_date(task['created_at'])}] "
+                    f"{status} <b>#{task['original_id']}</b> · "
+                    f"{html.escape(task['task_text'])}\n"
+                    f"   🗓 Dibuat {format_task_date(task['created_at'])}"
                     f"{_format_due_date(task.get('due_date'))}"
-                    f"{html.escape(task['task_text'])}"
                 )
 
             for message in _chunk_archive_lines(lines):
@@ -269,13 +335,13 @@ class CommandHandlers:
         if not tasks:
             await update.message.reply_text(f"Tidak ada arsip untuk {period_label}.")
             return
-        lines = [f"🗄️ Arsip {period_label}:"]
+        lines = [f"🗄️ <b>ARSIP {html.escape(period_label.upper())}</b>", "━━━━━━━━━━━━━━━━"]
         for task in tasks:
             status = "✅" if task["status"] == "done" else "⬜"
             lines.append(
-                f"{status} #{task['original_id']} [{format_task_date(task['created_at'])}]"
-                f"{_format_due_date(task.get('due_date'))} "
-                f"{html.escape(task['task_text'])}"
+                f"{status} <b>#{task['original_id']}</b> · {html.escape(task['task_text'])}\n"
+                f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                f"{_format_due_date(task.get('due_date'))}"
             )
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
@@ -354,4 +420,4 @@ def _format_due_date(due_date: str | None) -> str:
     """Format an ISO deadline as a compact optional label."""
     if not due_date:
         return ""
-    return f" [tenggat {format_task_date(due_date)}]"
+    return f"  ·  ⏰ Tenggat {format_task_date(due_date)}"

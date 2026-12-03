@@ -147,6 +147,26 @@ def db_add_task(
         return int(cursor.lastrowid)
 
 
+def db_add_tasks(
+    user_id: int,
+    task_texts: list[str],
+    due_date: str | None = None,
+    db_path: Path | str = DB_PATH,
+) -> list[int]:
+    """Tambah beberapa task user dalam satu transaksi."""
+    with db_connect(db_path) as conn:
+        _db_ensure_monthly_task_ids(conn)
+        task_ids = []
+        for task_text in task_texts:
+            cursor = conn.execute(
+                "INSERT INTO tasks (user_id, task_text, status, due_date) "
+                "VALUES (?, ?, 'pending', ?)",
+                (user_id, task_text, due_date),
+            )
+            task_ids.append(int(cursor.lastrowid))
+        return task_ids
+
+
 def db_add_task_once(
     user_id: int, task_text: str, telegram_update_id: int, db_path: Path | str = DB_PATH
 ) -> int | None:
@@ -229,12 +249,68 @@ def db_done_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> b
         return cursor.rowcount > 0
 
 
+def db_set_task_status(
+    user_id: int, task_id: int, status: str, db_path: Path | str = DB_PATH
+) -> bool:
+    """Set status for an owned task and keep done_at consistent."""
+    if status not in {"pending", "done"}:
+        raise ValueError("Invalid task status")
+    with db_connect(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE tasks SET status = ?, "
+            "done_at = CASE WHEN ? = 'done' THEN datetime('now') ELSE NULL END "
+            "WHERE id = ? AND user_id = ?",
+            (status, status, task_id, user_id),
+        )
+        return cursor.rowcount > 0
+
+
 def db_edit_task(user_id: int, task_id: int, task_text: str, db_path: Path | str = DB_PATH) -> bool:
     """Ubah teks task aktif hanya jika task dimiliki user."""
     with db_connect(db_path) as conn:
         cursor = conn.execute(
             "UPDATE tasks SET task_text = ? WHERE id = ? AND user_id = ?",
             (task_text, task_id, user_id),
+        )
+        return cursor.rowcount > 0
+
+
+def db_update_task(
+    user_id: int,
+    task_id: int,
+    task_text: str | None = None,
+    status: str | None = None,
+    due_date: str | None = None,
+    update_due_date: bool = False,
+    db_path: Path | str = DB_PATH,
+) -> bool:
+    """Update selected fields on a task owned by the user."""
+    assignments = []
+    values: list[Any] = []
+    if task_text is not None:
+        assignments.append("task_text = ?")
+        values.append(task_text)
+    if status is not None:
+        if status not in {"pending", "done"}:
+            raise ValueError("Invalid task status")
+        assignments.extend(
+            [
+                "status = ?",
+                "done_at = CASE WHEN ? = 'done' THEN COALESCE(done_at, "
+                "datetime('now')) ELSE NULL END",
+            ]
+        )
+        values.extend([status, status])
+    if update_due_date:
+        assignments.append("due_date = ?")
+        values.append(due_date)
+    if not assignments:
+        return False
+    values.extend([task_id, user_id])
+    with db_connect(db_path) as conn:
+        cursor = conn.execute(
+            f"UPDATE tasks SET {', '.join(assignments)} WHERE id = ? AND user_id = ?",
+            values,
         )
         return cursor.rowcount > 0
 
@@ -280,6 +356,28 @@ def db_list_daily_notes(
             (user_id, note_date),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+def db_edit_daily_note(
+    user_id: int, note_id: int, note_text: str, db_path: Path | str = DB_PATH
+) -> bool:
+    """Ubah isi catatan hanya jika catatan dimiliki user."""
+    with db_connect(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE daily_notes SET note_text = ? WHERE id = ? AND user_id = ?",
+            (note_text, note_id, user_id),
+        )
+        return cursor.rowcount > 0
+
+
+def db_delete_daily_note(user_id: int, note_id: int, db_path: Path | str = DB_PATH) -> bool:
+    """Hapus catatan hanya jika catatan dimiliki user."""
+    with db_connect(db_path) as conn:
+        cursor = conn.execute(
+            "DELETE FROM daily_notes WHERE id = ? AND user_id = ?",
+            (note_id, user_id),
+        )
+        return cursor.rowcount > 0
 
 
 def db_delete_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> bool:

@@ -30,7 +30,7 @@ class CommandHandlers:
     async def cmd_start(self, update: Update, context) -> None:
         await update.message.reply_text(
             "Halo! Saya bot to-do list.\n\n"
-            "/add <teks>[, <teks>, ...] — tambah satu atau beberapa task\n"
+            "/add <teks>[, <teks>, ...] [--due YYYY-MM-DD] — tambah task, opsional tenggat\n"
             "/list — lihat semua task aktif\n"
             "/done <id> — tandai task selesai\n"
             "/edit <id> <teks> — ubah task\n"
@@ -45,8 +45,8 @@ class CommandHandlers:
     async def cmd_help(self, update: Update, context) -> None:
         await update.message.reply_text(
             "Perintah yang tersedia:\n"
-            "<b>/add &lt;teks&gt;[, &lt;teks&gt;, ...]</b> — tambah hingga 10 task; "
-            "maks. 500 karakter per task\n"
+            "<b>/add &lt;teks&gt;[, &lt;teks&gt;, ...] [--due YYYY-MM-DD]</b> — tambah hingga "
+            "10 task dengan tenggat opsional yang sama; maks. 500 karakter per task\n"
             "<b>/list</b> — tampilkan semua task aktif\n"
             "<b>/done &lt;id&gt;</b> — tandai task selesai\n"
             "<b>/edit &lt;id&gt; &lt;teks&gt;</b> — ubah task aktif (maks. 500 karakter)\n"
@@ -62,13 +62,34 @@ class CommandHandlers:
         )
 
     async def cmd_add(self, update: Update, context) -> None:
-        text = " ".join(context.args).strip()
+        args = list(context.args)
         user_id = update.effective_user.id
         if not self.add_limiter.allow(user_id, 10):
             await update.message.reply_text("Terlalu banyak /add. Coba lagi setelah 60 detik.")
             return
+        due_date = None
+        if "--due" in args:
+            due_index = args.index("--due")
+            if due_index != len(args) - 2 or args.count("--due") != 1:
+                await update.message.reply_text(
+                    "Format tenggat: /add tugas1, tugas2 --due YYYY-MM-DD"
+                )
+                return
+            due_text = args[-1]
+            try:
+                due_date = date.fromisoformat(due_text).isoformat()
+            except ValueError:
+                await update.message.reply_text("Tenggat harus memakai format YYYY-MM-DD.")
+                return
+            if due_date != due_text:
+                await update.message.reply_text("Tenggat harus memakai format YYYY-MM-DD.")
+                return
+            args = args[:due_index]
+        text = " ".join(args).strip()
         if not text:
-            await update.message.reply_text("Gunakan: /add <task 1>, <task 2>, ...")
+            await update.message.reply_text(
+                "Gunakan: /add <task 1>, <task 2>, ... [--due YYYY-MM-DD]"
+            )
             return
         task_texts = [item.strip() for item in text.split(",")]
         if any(not item for item in task_texts):
@@ -80,14 +101,18 @@ class CommandHandlers:
         if any(len(item) > 500 for item in task_texts):
             await update.message.reply_text("Teks setiap task maksimal 500 karakter.")
             return
-        task_ids = self.tasks.add_many_once(user_id, task_texts, update.update_id)
+        task_ids = self.tasks.add_many_once(
+            user_id, task_texts, update.update_id, due_date=due_date
+        )
         if task_ids is None:
             LOGGER.info("task_add_duplicate user_id=%s update_id=%s", user_id, update.update_id)
             return
         LOGGER.info("tasks_added user_id=%s count=%s", user_id, len(task_ids))
         id_list = ", ".join(f"#{task_id}" for task_id in task_ids)
+        deadline_note = f" Tenggat: {due_date}." if due_date else ""
         await update.message.reply_text(
-            f"✅ {len(task_ids)} task ditambahkan: {id_list}.\nGunakan /list untuk melihatnya."
+            f"✅ {len(task_ids)} task ditambahkan: {id_list}.{deadline_note}\n"
+            "Gunakan /list untuk melihatnya."
         )
 
     async def cmd_list(self, update: Update, context) -> None:
@@ -100,7 +125,8 @@ class CommandHandlers:
         for task in tasks:
             status = "✅" if task["status"] == "done" else "⬜"
             lines.append(
-                f"{status} #{task['id']} [{format_task_date(task['created_at'])}] "
+                f"{status} #{task['id']} [{format_task_date(task['created_at'])}]"
+                f"{_format_due_date(task.get('due_date'))} "
                 f"{html.escape(task['task_text'])}"
             )
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
@@ -221,6 +247,7 @@ class CommandHandlers:
                 lines.append(
                     f"{status} #{task['original_id']} "
                     f"[{format_task_date(task['created_at'])}] "
+                    f"{_format_due_date(task.get('due_date'))}"
                     f"{html.escape(task['task_text'])}"
                 )
 
@@ -246,7 +273,8 @@ class CommandHandlers:
         for task in tasks:
             status = "✅" if task["status"] == "done" else "⬜"
             lines.append(
-                f"{status} #{task['original_id']} [{format_task_date(task['created_at'])}] "
+                f"{status} #{task['original_id']} [{format_task_date(task['created_at'])}]"
+                f"{_format_due_date(task.get('due_date'))} "
                 f"{html.escape(task['task_text'])}"
             )
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
@@ -320,3 +348,10 @@ def _parse_note_date(text: str) -> date | None:
     except ValueError:
         return None
     return parsed_date if parsed_date.isoformat() == text else None
+
+
+def _format_due_date(due_date: str | None) -> str:
+    """Format an ISO deadline as a compact optional label."""
+    if not due_date:
+        return ""
+    return f" [tenggat {format_task_date(due_date)}]"

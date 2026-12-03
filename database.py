@@ -62,6 +62,7 @@ def db_init_database(db_path: Path | str = DB_PATH) -> None:
             db_migrate_processed_updates(conn)
             db_migrate_task_id_period(conn)
             db_migrate_daily_notes(conn)
+            db_migrate_task_due_dates(conn)
 
 
 def db_migrate_processed_updates(conn: sqlite3.Connection) -> None:
@@ -97,6 +98,14 @@ def db_migrate_daily_notes(conn: sqlite3.Connection) -> None:
     )
 
 
+def db_migrate_task_due_dates(conn: sqlite3.Connection) -> None:
+    """Tambahkan kolom tenggat ke task aktif dan arsip tanpa mengubah data lama."""
+    for table_name in ("tasks", "tasks_archive"):
+        columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table_name})")}
+        if "due_date" not in columns:
+            conn.execute(f"ALTER TABLE {table_name} ADD COLUMN due_date TEXT")
+
+
 @contextmanager
 def db_connect(db_path: Path | str = DB_PATH) -> Iterator[sqlite3.Connection]:
     """Buka koneksi SQLite dan pastikan transaksi serta koneksi ditutup."""
@@ -119,15 +128,20 @@ def db_connect(db_path: Path | str = DB_PATH) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def db_add_task(user_id: int, task_text: str, db_path: Path | str = DB_PATH) -> int:
+def db_add_task(
+    user_id: int,
+    task_text: str,
+    db_path: Path | str = DB_PATH,
+    due_date: str | None = None,
+) -> int:
     """Tambah task pending untuk user."""
     # Context manager menutup koneksi dan melakukan commit/rollback SQL write.
     with db_connect(db_path) as conn:
         _db_ensure_monthly_task_ids(conn)
         # Parameter pengganti mencegah SQL injection dari task_text.
         cursor = conn.execute(
-            "INSERT INTO tasks (user_id, task_text, status) VALUES (?, ?, 'pending')",
-            (user_id, task_text),
+            "INSERT INTO tasks (user_id, task_text, status, due_date) VALUES (?, ?, 'pending', ?)",
+            (user_id, task_text, due_date),
         )
         # lastrowid mengembalikan ID baris baru agar dapat ditampilkan ke user.
         return int(cursor.lastrowid)
@@ -146,6 +160,7 @@ def db_add_tasks_once(
     task_texts: list[str],
     telegram_update_id: int,
     db_path: Path | str = DB_PATH,
+    due_date: str | None = None,
 ) -> list[int] | None:
     """Tambah beberapa task sekali saja untuk satu Telegram update."""
     with db_connect(db_path) as conn:
@@ -160,8 +175,9 @@ def db_add_tasks_once(
         task_ids = []
         for task_text in task_texts:
             cursor = conn.execute(
-                "INSERT INTO tasks (user_id, task_text, status) VALUES (?, ?, 'pending')",
-                (user_id, task_text),
+                "INSERT INTO tasks (user_id, task_text, status, due_date) "
+                "VALUES (?, ?, 'pending', ?)",
+                (user_id, task_text, due_date),
             )
             task_ids.append(int(cursor.lastrowid))
         return task_ids
@@ -291,12 +307,12 @@ def db_list_archive(
 ) -> list[dict[str, Any]]:
     """Ambil task arsip dan task aktif historis user pada bulan tertentu."""
     sql = """
-        SELECT id, id AS original_id, user_id, task_text, status, created_at, done_at,
+        SELECT id, id AS original_id, user_id, task_text, status, created_at, done_at, due_date,
                'active' AS source
         FROM tasks
         WHERE user_id = ? AND substr(created_at, 1, 7) = ?
         UNION ALL
-        SELECT id, original_id, user_id, task_text, status, created_at, done_at,
+        SELECT id, original_id, user_id, task_text, status, created_at, done_at, due_date,
                'archive' AS source
         FROM tasks_archive
         WHERE user_id = ? AND substr(created_at, 1, 7) = ?
@@ -313,12 +329,12 @@ def db_list_archive_year(
     """Ambil task arsip dan task aktif historis user pada tahun tertentu."""
     year_prefix = f"{year:04d}"
     sql = """
-        SELECT id, id AS original_id, user_id, task_text, status, created_at, done_at,
+        SELECT id, id AS original_id, user_id, task_text, status, created_at, done_at, due_date,
                'active' AS source
         FROM tasks
         WHERE user_id = ? AND substr(created_at, 1, 4) = ?
         UNION ALL
-        SELECT id, original_id, user_id, task_text, status, created_at, done_at,
+        SELECT id, original_id, user_id, task_text, status, created_at, done_at, due_date,
                'archive' AS source
         FROM tasks_archive
         WHERE user_id = ? AND substr(created_at, 1, 4) = ?
@@ -334,11 +350,11 @@ def db_list_all_archive(user_id: int, db_path: Path | str = DB_PATH) -> list[dic
     sql = """
         SELECT *
         FROM (
-            SELECT id AS original_id, user_id, task_text, status, created_at, done_at
+            SELECT id AS original_id, user_id, task_text, status, created_at, done_at, due_date
             FROM tasks
             WHERE user_id = ?
             UNION ALL
-            SELECT original_id, user_id, task_text, status, created_at, done_at
+            SELECT original_id, user_id, task_text, status, created_at, done_at, due_date
             FROM tasks_archive
             WHERE user_id = ?
         )
@@ -396,8 +412,8 @@ def _db_archive_old_tasks(conn: sqlite3.Connection) -> int:
     conn.execute(
         """
         INSERT INTO tasks_archive
-            (original_id, user_id, task_text, status, created_at, done_at, archived_at)
-        SELECT id, user_id, task_text, status, created_at, done_at, datetime('now')
+            (original_id, user_id, task_text, status, created_at, done_at, archived_at, due_date)
+        SELECT id, user_id, task_text, status, created_at, done_at, datetime('now'), due_date
         FROM tasks
         WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
         """

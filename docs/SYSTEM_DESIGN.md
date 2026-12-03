@@ -77,8 +77,8 @@ Scheduled task -> scripts/daily_job.py -> config.py / database.py
 
 SQLite menyimpan tabel berikut sesuai skema pada `AGENTS.md`:
 
-- `tasks`: task aktif dengan `user_id`, teks, status, waktu dibuat, dan waktu selesai.
-- `tasks_archive`: salinan task dari bulan yang sudah lewat, termasuk `original_id` dan `archived_at`.
+- `tasks`: task aktif dengan `user_id`, teks, status, waktu dibuat/selesai, dan tenggat opsional.
+- `tasks_archive`: salinan task dari bulan yang sudah lewat, termasuk `original_id`, tenggat, dan `archived_at`.
 - `processed_updates`: ledger `update_id` Telegram yang sudah membuat task, agar retry `/add` tetap idempoten setelah restart, penghapusan, atau pengarsipan task.
 - `task_id_period`: bulan lokal terakhir saat ID task aktif disusun ulang.
 - `daily_notes`: catatan harian pengguna, dengan tanggal lokal dan isi catatan.
@@ -87,7 +87,7 @@ SQLite menyimpan tabel berikut sesuai skema pada `AGENTS.md`:
 
 Semua koneksi dibuka per operasi, mengaktifkan foreign keys dan WAL, lalu ditutup. Statement memakai placeholder `?`. Perubahan data berjalan di transaksi; operasi arsip dan penomoran ulang berlangsung atomik.
 
-Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')`. `/list` dan `/archive` menampilkan tanggal pembuatan sebagai `DD-MM-YYYY`. `processed_updates` dan `task_id_period` dibuat additive oleh inisialisasi skema. Migrasi `scripts/migrate_monthly_task_ids.py` mengarsipkan task bulan lama dan menyusun ulang ID task aktif bulan ini tanpa menghapus data. Pergantian bulan mengikuti waktu lokal SQLite (`now`, `localtime`); samakan zona waktu server dengan waktu operasional yang diharapkan.
+Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')`; `due_date` disimpan sebagai tanggal ISO opsional (`YYYY-MM-DD`). `/list` dan `/archive` menampilkan tanggal pembuatan serta tenggat jika tersedia. `processed_updates`, `task_id_period`, dan `daily_notes` dibuat additive oleh inisialisasi skema. Kolom `due_date` juga dimigrasikan secara additive pada tabel aktif dan arsip; task lama memiliki nilai `NULL`, dan proses arsip membawa tenggatnya.
 Catatan dibuat dalam tabel `daily_notes` melalui migrasi additive. Handler menentukan tanggal menggunakan zona `TZ`; query catatan selalu dibatasi dengan `user_id` dan tanggal.
 
 ## 5. Alur Utama
@@ -105,9 +105,9 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 
 ### Penambahan task
 
-1. `/add` menggabungkan argumen, memisahkan item dengan koma, memangkas spasi, lalu menolak item kosong, lebih dari 10 item, atau item yang melebihi 500 karakter.
+1. `/add` memisahkan teks task dari opsi tenggat opsional `--due YYYY-MM-DD`, menggabungkan argumen task, memisahkan item dengan koma, memangkas spasi, lalu menolak item kosong, lebih dari 10 item, item yang melebihi 500 karakter, atau tanggal invalid.
 2. Handler mengambil `effective_user.id` dan menerapkan batas 10 penambahan dalam 60 detik per user pada proses WSGI saat ini.
-3. `database.py` memastikan periode ID sesuai bulan lokal (arsip dan menyusun ulang ID bila bulan berganti), mencatat `update_id` pada `processed_updates`, lalu menyimpan semua task berstatus `pending` dalam transaksi yang sama. Kunci utama ledger menolak update berulang tanpa membuat task kedua atau menyimpan batch sebagian.
+3. `database.py` memastikan periode ID sesuai bulan lokal, mencatat `update_id` pada `processed_updates`, lalu menyimpan semua task berstatus `pending` beserta tenggat opsional dalam transaksi yang sama. Kunci utama ledger menolak update berulang tanpa membuat task kedua atau menyimpan batch sebagian.
 4. Untuk update baru, bot mengembalikan seluruh ID task. Update yang sudah tercatat berhenti tanpa membuat task atau mengirim konfirmasi sukses kedua. Log tidak menyertakan teks task.
 
 ### Perintah lain

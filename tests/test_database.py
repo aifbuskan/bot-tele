@@ -111,6 +111,7 @@ def test_database_init_migrates_existing_tasks_without_data_loss(tmp_path):
     tasks = db_list_tasks(10, db_path=db_path)
     assert len(tasks) == 1
     assert tasks[0]["task_text"] == "Task lama"
+    assert tasks[0]["due_date"] is None
     assert db_add_task_once(10, "Task baru", 987655, db_path) is not None
     assert db_add_daily_note(10, "2026-12-03", "Catatan migrasi", db_path) > 0
 
@@ -139,6 +140,27 @@ def test_add_tasks_once_inserts_batch_and_deduplicates_whole_update(tmp_path):
     assert duplicate_ids is None
     tasks = db_list_tasks(10, db_path=db_path)
     assert [task["task_text"] for task in tasks] == ["Task 1", "Task 2", "Task 3"]
+
+
+def test_add_tasks_persists_deadline_and_archive_keeps_it(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    task_ids = db_add_tasks_once(10, ["Task bertenggat"], 987661, db_path, due_date="2026-12-10")
+    assert task_ids is not None
+    tasks = db_list_tasks(10, db_path=db_path)
+    assert tasks[0]["due_date"] == "2026-12-10"
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tasks SET created_at = '2025-01-03 10:00:00' WHERE id = ?",
+            (task_ids[0],),
+        )
+        conn.execute("UPDATE task_id_period SET month = '2000-01' WHERE singleton = 1")
+    db_archive_old_tasks(db_path)
+
+    archived = db_list_archive(10, "2025-01", db_path)
+    assert archived[0]["due_date"] == "2026-12-10"
 
 
 def test_archiving_old_month_resets_active_task_ids(tmp_path):

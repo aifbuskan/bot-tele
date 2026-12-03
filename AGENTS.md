@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     status      TEXT    NOT NULL DEFAULT 'pending'
                 CHECK (status IN ('pending', 'done')),
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    done_at     TEXT
+    done_at     TEXT,
+    due_date    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tasks_archive (
@@ -76,7 +77,8 @@ CREATE TABLE IF NOT EXISTS tasks_archive (
     status      TEXT    NOT NULL,
     created_at  TEXT    NOT NULL,
     done_at     TEXT,
-    archived_at TEXT    NOT NULL DEFAULT (datetime('now'))
+    archived_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    due_date    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS processed_updates (
@@ -120,7 +122,7 @@ Aturan:
 |---|---|---|
 | `/start` | — | Sapaan + daftar command |
 | `/help` | — | Penjelasan tiap command |
-| `/add` | teks wajib; item dipisahkan koma | Tambah hingga 10 task pending |
+| `/add` | teks wajib; item dipisahkan koma; `--due YYYY-MM-DD` opsional | Tambah hingga 10 task pending dengan tenggat opsional bersama |
 | `/list` | — | Semua task aktif, pending dan done |
 | `/done` | `<id>` | Tandai task milik user selesai |
 | `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
@@ -136,6 +138,7 @@ Aturan tambahan:
 - ID task aktif dimulai dari 1 setiap bulan. Saat bulan berganti, task lama diarsipkan dan ID task aktif bulan baru disusun ulang dalam transaksi.
 - `/add task1, task2, task3` menambahkan beberapa task dalam satu command; item kosong ditolak.
 - Maksimal 10 task per command `/add`; `task_text` maksimal 500 karakter per item.
+- `/add task1, task2 --due 2026-12-10` memberi tenggat sama kepada semua task dalam satu command; format harus `YYYY-MM-DD`.
 - `/edit <id> <teks>` hanya mengubah task aktif milik user; teks maksimal 500 karakter.
 - `/stats` menghitung task pending/selesai yang aktif dan diarsipkan milik user.
 - `/note <teks>` menambahkan catatan bertanggal lokal; beberapa catatan per hari didukung. `/note` menampilkan catatan hari ini dan `/note YYYY-MM-DD` menampilkan tanggal tertentu. Catatan maksimal 3000 karakter.
@@ -315,6 +318,7 @@ Perubahan skema:
 - Pembuatan tabel `processed_updates` merupakan migrasi additive; `db_init_database()` harus mempertahankan semua tabel dan task lama.
 - `task_id_period` dibuat additive. Migrasi `migrate_monthly_task_ids.py` mengarsipkan task bulan lama dan menyusun ulang ID task aktif bulan ini mulai dari 1 tanpa menghapus teks/status task.
 - Tabel `daily_notes` dibuat additive oleh `db_init_database()` dan tidak mengubah data tabel lama.
+- Kolom `due_date` ditambahkan secara additive ke `tasks` dan `tasks_archive`; task lama bernilai `NULL`, sedangkan arsip mempertahankan tenggat.
 - Tidak boleh menghapus atau mengubah tabel lama melalui `scripts/init_db.py`.
 - Wajib diperbarui pada README dan dokumentasi rollback.
 - Wajib memiliki test backward compatibility.

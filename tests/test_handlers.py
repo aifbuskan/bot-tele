@@ -34,7 +34,13 @@ class FakeTaskService:
 def test_list_includes_tasks_from_different_months(monkeypatch):
     service = FakeTaskService()
     service.active = [
-        {"id": 1, "created_at": "2025-11-30 10:00:00", "status": "done", "task_text": "Task lama"},
+        {
+            "id": 1,
+            "created_at": "2025-11-30 10:00:00",
+            "status": "done",
+            "task_text": "Task lama",
+            "due_date": "2025-12-05",
+        },
         {
             "id": 2,
             "created_at": "2026-12-01 10:00:00",
@@ -53,6 +59,7 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
     message = update.message.reply_text.await_args.args[0]
     assert "Semua task aktif" in message
     assert "Task lama" in message
+    assert "tenggat 05-12-2025" in message
     assert "Task baru" in message
     assert "[30-11-2025]" in message
     assert "[01-12-2026]" in message
@@ -72,6 +79,7 @@ def test_archive_without_args_groups_all_years_and_months():
             "created_at": "2026-12-30 10:00:00",
             "status": "done",
             "task_text": "Task <selesai>",
+            "due_date": "2027-01-05",
         },
         {
             "original_id": 3,
@@ -95,6 +103,7 @@ def test_archive_without_args_groups_all_years_and_months():
     assert "━━━━━━━━━━━━━━━━" in message
     assert "──── Desember ────" in message
     assert "Task &lt;selesai&gt;" in message
+    assert "tenggat 05-01-2027" in message
     update.message.reply_text.assert_awaited_once()
 
 
@@ -259,7 +268,9 @@ def test_add_duplicate_update_does_not_confirm_or_add_again():
 
     asyncio.run(handlers.cmd_add(update, SimpleNamespace(args=["task1,", "task2,", "task3"])))
 
-    service.add_many_once.assert_called_once_with(42, ["task1", "task2", "task3"], 987654)
+    service.add_many_once.assert_called_once_with(
+        42, ["task1", "task2", "task3"], 987654, due_date=None
+    )
     update.message.reply_text.assert_not_awaited()
 
 
@@ -280,10 +291,58 @@ def test_add_splits_comma_separated_tasks_and_reports_ids():
         )
     )
 
-    service.add_many_once.assert_called_once_with(42, ["task1", "task2", "task3"], 987655)
+    service.add_many_once.assert_called_once_with(
+        42, ["task1", "task2", "task3"], 987655, due_date=None
+    )
     update.message.reply_text.assert_awaited_once_with(
         "✅ 3 task ditambahkan: #11, #12, #13.\nGunakan /list untuk melihatnya."
     )
+
+
+def test_add_applies_optional_due_date_to_batch():
+    service = FakeTaskService()
+    service.add_many_once = Mock(return_value=[11, 12])
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        update_id=987657,
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(
+        handlers.cmd_add(
+            update,
+            SimpleNamespace(args=["task1,", "task2", "--due", "2026-12-10"]),
+        )
+    )
+
+    service.add_many_once.assert_called_once_with(
+        42, ["task1", "task2"], 987657, due_date="2026-12-10"
+    )
+    update.message.reply_text.assert_awaited_once_with(
+        "✅ 2 task ditambahkan: #11, #12. Tenggat: 2026-12-10.\nGunakan /list untuk melihatnya."
+    )
+
+
+def test_add_rejects_invalid_deadline_format():
+    service = FakeTaskService()
+    service.add_many_once = Mock()
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        update_id=987658,
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(
+        handlers.cmd_add(
+            update,
+            SimpleNamespace(args=["task", "--due", "10-12-2026"]),
+        )
+    )
+
+    service.add_many_once.assert_not_called()
+    update.message.reply_text.assert_awaited_once_with("Tenggat harus memakai format YYYY-MM-DD.")
 
 
 def test_add_rejects_empty_item_without_saving():

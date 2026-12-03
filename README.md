@@ -7,7 +7,7 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 ## Fitur
 
 - `/start`, `/help`
-- `/add <teks>[, <teks>, ...]`, `/list`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
+- `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
 - `/stats` untuk ringkasan task aktif dan arsip
 - `/note <teks>` untuk catatan harian; `/note` membaca hari ini dan `/note YYYY-MM-DD` membaca tanggal tertentu
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
@@ -20,6 +20,7 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 - Arsip otomatis bulanan
 
 Contoh `/add task1, task2, task3` menambahkan tiga task sekaligus. Maksimal 10 task per command dan tiap task maksimal 500 karakter.
+Tambahkan `--due YYYY-MM-DD` di akhir command untuk menetapkan tenggat yang sama pada semua task, misalnya `/add laporan, rapat --due 2026-12-10`. Tenggat ditampilkan di `/list` dan tetap terbawa ke arsip.
 
 `/archive` tanpa argumen menampilkan semua tahun, dipisah per tahun dan bulan dengan tahun terbaru lebih dulu. `/archive 2026` memfilter tahun 2026; `/archive 3` atau `/archive Mar` memilih bulan Maret tahun berjalan; `/archive 2025 Okt` memilih Oktober 2025. Nama bulan Indonesia dan Inggris, singkatan, nomor bulan, serta format lama `YYYY-MM` didukung.
 

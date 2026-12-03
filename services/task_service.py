@@ -37,10 +37,16 @@ class TaskService:
         return db_add_task_once(user_id, text, telegram_update_id, *self._path_args())
 
     def add_many_once(
-        self, user_id: int, texts: list[str], telegram_update_id: int
+        self,
+        user_id: int,
+        texts: list[str],
+        telegram_update_id: int,
+        due_date: str | None = None,
     ) -> list[int] | None:
         """Create multiple pending tasks only once for a Telegram update."""
-        return db_add_tasks_once(user_id, texts, telegram_update_id, *self._path_args())
+        return db_add_tasks_once(
+            user_id, texts, telegram_update_id, *self._path_args(), due_date=due_date
+        )
 
     def list_active(self, user_id: int) -> list[dict[str, Any]]:
         """List active tasks owned by a user."""

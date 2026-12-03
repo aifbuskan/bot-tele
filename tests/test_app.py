@@ -3,7 +3,10 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from telegram.ext import CommandHandler
+
 import app
+from telegram_handlers import application as telegram_application
 
 
 def test_healthz_returns_ok(monkeypatch):
@@ -41,3 +44,21 @@ def test_webhook_starts_worker_and_returns_immediately(monkeypatch):
 
     assert response.status_code == 200
     thread_start.assert_called_once()
+
+
+def test_new_commands_are_registered(monkeypatch):
+    monkeypatch.setattr(
+        telegram_application,
+        "BOT_TOKEN",
+        "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+    )
+
+    built_application = telegram_application.build_application()
+    commands = {
+        next(iter(handler.commands))
+        for handlers in built_application.handlers.values()
+        for handler in handlers
+        if isinstance(handler, CommandHandler)
+    }
+
+    assert {"edit", "stats", "note"} <= commands

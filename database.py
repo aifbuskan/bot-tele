@@ -61,6 +61,7 @@ def db_init_database(db_path: Path | str = DB_PATH) -> None:
         with conn:
             db_migrate_processed_updates(conn)
             db_migrate_task_id_period(conn)
+            db_migrate_daily_notes(conn)
 
 
 def db_migrate_processed_updates(conn: sqlite3.Connection) -> None:
@@ -78,6 +79,21 @@ def db_migrate_task_id_period(conn: sqlite3.Connection) -> None:
         "CREATE TABLE IF NOT EXISTS task_id_period ("
         "singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
         "month TEXT NOT NULL)"
+    )
+
+
+def db_migrate_daily_notes(conn: sqlite3.Connection) -> None:
+    """Tambahkan tabel catatan harian secara additive dan idempoten."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS daily_notes ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "user_id INTEGER NOT NULL, "
+        "note_date TEXT NOT NULL, "
+        "note_text TEXT NOT NULL, "
+        "created_at TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_daily_notes_user_date ON daily_notes(user_id, note_date)"
     )
 
 
@@ -197,6 +213,59 @@ def db_done_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> b
         return cursor.rowcount > 0
 
 
+def db_edit_task(user_id: int, task_id: int, task_text: str, db_path: Path | str = DB_PATH) -> bool:
+    """Ubah teks task aktif hanya jika task dimiliki user."""
+    with db_connect(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE tasks SET task_text = ? WHERE id = ? AND user_id = ?",
+            (task_text, task_id, user_id),
+        )
+        return cursor.rowcount > 0
+
+
+def db_get_task_stats(user_id: int, db_path: Path | str = DB_PATH) -> dict[str, int]:
+    """Hitung task pending dan selesai yang aktif maupun diarsipkan."""
+    sql = """
+        SELECT
+            (SELECT COUNT(*) FROM tasks WHERE user_id = ? AND status = 'pending')
+                AS active_pending,
+            (SELECT COUNT(*) FROM tasks WHERE user_id = ? AND status = 'done')
+                AS active_done,
+            (SELECT COUNT(*) FROM tasks_archive WHERE user_id = ? AND status = 'pending')
+                AS archive_pending,
+            (SELECT COUNT(*) FROM tasks_archive WHERE user_id = ? AND status = 'done')
+                AS archive_done
+    """
+    with db_connect(db_path) as conn:
+        row = conn.execute(sql, (user_id, user_id, user_id, user_id)).fetchone()
+        return {key: int(row[key]) for key in row.keys()}
+
+
+def db_add_daily_note(
+    user_id: int, note_date: str, note_text: str, db_path: Path | str = DB_PATH
+) -> int:
+    """Simpan catatan harian untuk user."""
+    with db_connect(db_path) as conn:
+        cursor = conn.execute(
+            "INSERT INTO daily_notes (user_id, note_date, note_text) VALUES (?, ?, ?)",
+            (user_id, note_date, note_text),
+        )
+        return int(cursor.lastrowid)
+
+
+def db_list_daily_notes(
+    user_id: int, note_date: str, db_path: Path | str = DB_PATH
+) -> list[dict[str, Any]]:
+    """Ambil catatan tanggal tertentu milik user, dari yang terbaru."""
+    with db_connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, note_date, note_text, created_at FROM daily_notes "
+            "WHERE user_id = ? AND note_date = ? ORDER BY id DESC",
+            (user_id, note_date),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 def db_delete_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> bool:
     """Hapus task milik user."""
     with db_connect(db_path) as conn:
@@ -257,6 +326,26 @@ def db_list_archive_year(
     """
     with db_connect(db_path) as conn:
         rows = conn.execute(sql, (user_id, year_prefix, user_id, year_prefix)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def db_list_all_archive(user_id: int, db_path: Path | str = DB_PATH) -> list[dict[str, Any]]:
+    """Ambil semua task aktif dan arsip milik user, terbaru lebih dulu."""
+    sql = """
+        SELECT *
+        FROM (
+            SELECT id AS original_id, user_id, task_text, status, created_at, done_at
+            FROM tasks
+            WHERE user_id = ?
+            UNION ALL
+            SELECT original_id, user_id, task_text, status, created_at, done_at
+            FROM tasks_archive
+            WHERE user_id = ?
+        )
+        ORDER BY substr(created_at, 1, 7) DESC, created_at DESC, original_id DESC
+    """
+    with db_connect(db_path) as conn:
+        rows = conn.execute(sql, (user_id, user_id)).fetchall()
         return [dict(row) for row in rows]
 
 

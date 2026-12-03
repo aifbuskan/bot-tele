@@ -4,14 +4,19 @@ from pathlib import Path
 from typing import Any
 
 from database import (
+    db_add_daily_note,
     db_add_task,
     db_add_task_once,
     db_add_tasks_once,
     db_archive_old_tasks,
     db_delete_task,
     db_done_task,
+    db_edit_task,
+    db_get_task_stats,
+    db_list_all_archive,
     db_list_archive,
     db_list_archive_year,
+    db_list_daily_notes,
     db_list_done_tasks,
     db_list_tasks,
 )
@@ -47,6 +52,22 @@ class TaskService:
         """Mark a task done only when it belongs to the user."""
         return db_done_task(user_id, task_id, *self._path_args())
 
+    def edit(self, user_id: int, task_id: int, text: str) -> bool:
+        """Edit a task only when it belongs to the user."""
+        return db_edit_task(user_id, task_id, text, *self._path_args())
+
+    def stats(self, user_id: int) -> dict[str, int]:
+        """Return active and archived task counts for one user."""
+        return db_get_task_stats(user_id, *self._path_args())
+
+    def add_daily_note(self, user_id: int, note_date: str, text: str) -> int:
+        """Save a dated note for one user."""
+        return db_add_daily_note(user_id, note_date, text, *self._path_args())
+
+    def list_daily_notes(self, user_id: int, note_date: str) -> list[dict[str, Any]]:
+        """List one user's notes for a date."""
+        return db_list_daily_notes(user_id, note_date, *self._path_args())
+
     def delete(self, user_id: int, task_id: int) -> bool:
         """Delete a task only when it belongs to the user."""
         return db_delete_task(user_id, task_id, *self._path_args())
@@ -58,6 +79,10 @@ class TaskService:
     def list_archive_year(self, user_id: int, year: int) -> list[dict[str, Any]]:
         """List archived tasks for one user and year."""
         return db_list_archive_year(user_id, year, *self._path_args())
+
+    def list_all_archive(self, user_id: int) -> list[dict[str, Any]]:
+        """List all active and archived tasks for one user."""
+        return db_list_all_archive(user_id, *self._path_args())
 
     def list_done(self, user_id: int) -> list[dict[str, Any]]:
         """List all completed tasks owned by a user."""

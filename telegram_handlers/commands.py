@@ -4,11 +4,14 @@ import asyncio
 import html
 import logging
 import time
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from telegram import Update
 
 from ai_service import GroqNotConfiguredError, GroqServiceError, ask_groq
-from domain.formatting import ARCHIVE_MONTH_LABELS, format_task_date
+from config import TZ
+from domain.formatting import ARCHIVE_MONTH_LABELS, ARCHIVE_MONTH_NAMES, format_task_date
 from domain.parsing import parse_archive_period, parse_task_id
 from services.rate_limiter import InMemoryRateLimiter
 from services.task_service import TaskService
@@ -30,8 +33,11 @@ class CommandHandlers:
             "/add <teks>[, <teks>, ...] — tambah satu atau beberapa task\n"
             "/list — lihat semua task aktif\n"
             "/done <id> — tandai task selesai\n"
+            "/edit <id> <teks> — ubah task\n"
             "/delete <id> — hapus task\n"
-            "/archive [tahun] [bulan] — lihat arsip\n"
+            "/stats — ringkasan task\n"
+            "/note <teks> — simpan catatan harian\n"
+            "/archive [tahun] [bulan] — lihat arsip semua tahun\n"
             "/ask <pertanyaan> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
             "/help — tampilkan bantuan"
         )
@@ -43,9 +49,13 @@ class CommandHandlers:
             "maks. 500 karakter per task\n"
             "<b>/list</b> — tampilkan semua task aktif\n"
             "<b>/done &lt;id&gt;</b> — tandai task selesai\n"
+            "<b>/edit &lt;id&gt; &lt;teks&gt;</b> — ubah task aktif (maks. 500 karakter)\n"
             "<b>/delete &lt;id&gt;</b> — hapus task\n"
-            "<b>/archive [tahun] [bulan]</b> — arsip tahun ini; bulan bisa "
-            "angka/nama, tahun opsional\n"
+            "<b>/stats</b> — ringkasan task aktif dan arsip\n"
+            "<b>/note &lt;teks&gt;</b> — simpan catatan hari ini; /note untuk melihat, "
+            "/note YYYY-MM-DD untuk tanggal tertentu\n"
+            "<b>/archive [tahun] [bulan]</b> — tanpa argumen tampilkan semua tahun "
+            "per bulan; bulan bisa angka/nama, tahun opsional\n"
             "<b>/ask &lt;pertanyaan&gt;</b> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
             "<b>/help</b> — tampilkan bantuan ini",
             parse_mode="HTML",
@@ -106,6 +116,29 @@ class CommandHandlers:
             return
         await update.message.reply_text(f"✅ Task #{task_id} berhasil ditandai selesai.")
 
+    async def cmd_edit(self, update: Update, context) -> None:
+        """Edit teks task aktif milik pengguna."""
+        args = context.args
+        if not args:
+            await update.message.reply_text("Gunakan: /edit <id> <teks baru>")
+            return
+        task_id = parse_task_id(args[0])
+        if task_id is None:
+            await update.message.reply_text("ID task harus berupa angka. Contoh: /edit 3 Belajar")
+            return
+        text = " ".join(args[1:]).strip()
+        if not text:
+            await update.message.reply_text("Gunakan: /edit <id> <teks baru>")
+            return
+        if len(text) > 500:
+            await update.message.reply_text("Teks task maksimal 500 karakter.")
+            return
+        user_id = update.effective_user.id
+        if not self.tasks.edit(user_id, task_id, text):
+            await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
+            return
+        await update.message.reply_text(f"✏️ Task #{task_id} berhasil diperbarui.")
+
     async def cmd_delete(self, update: Update, context) -> None:
         user_id = update.effective_user.id
         task_id = parse_task_id(" ".join(context.args))
@@ -118,14 +151,88 @@ class CommandHandlers:
             return
         await update.message.reply_text(f"🗑️ Task #{task_id} berhasil dihapus.")
 
+    async def cmd_stats(self, update: Update, context) -> None:
+        """Tampilkan jumlah task aktif dan yang sudah diarsipkan."""
+        stats = self.tasks.stats(update.effective_user.id)
+        active_total = stats["active_pending"] + stats["active_done"]
+        archive_total = stats["archive_pending"] + stats["archive_done"]
+        completed_total = stats["active_done"] + stats["archive_done"]
+        await update.message.reply_text(
+            "📊 Ringkasan task\n"
+            f"Aktif: {active_total} (⬜ {stats['active_pending']} tertunda, "
+            f"✅ {stats['active_done']} selesai)\n"
+            f"Arsip: {archive_total} (⬜ {stats['archive_pending']} tertunda, "
+            f"✅ {stats['archive_done']} selesai)\n"
+            f"Selesai sepanjang waktu: {completed_total}"
+        )
+
+    async def cmd_note(self, update: Update, context) -> None:
+        """Simpan catatan harian atau tampilkan catatan berdasarkan tanggal."""
+        user_id = update.effective_user.id
+        text = " ".join(context.args).strip()
+        requested_date = _parse_note_date(text) if text else None
+        if not text or requested_date is not None:
+            note_date = requested_date or datetime.now(ZoneInfo(TZ)).date()
+            notes = self.tasks.list_daily_notes(user_id, note_date.isoformat())
+            if not notes:
+                await update.message.reply_text(
+                    f"Belum ada catatan untuk {note_date.strftime('%d-%m-%Y')}."
+                )
+                return
+            lines = [f"📝 Catatan {note_date.strftime('%d-%m-%Y')}"]
+            for index, note in enumerate(reversed(notes), start=1):
+                lines.append(f"{index}. {note['note_text']}")
+            for message in _chunk_message_lines(lines[0], lines[1:]):
+                await update.message.reply_text(message)
+            return
+
+        if len(text) > 3000:
+            await update.message.reply_text("Catatan maksimal 3000 karakter.")
+            return
+        note_date = datetime.now(ZoneInfo(TZ)).date()
+        note_id = self.tasks.add_daily_note(user_id, note_date.isoformat(), text)
+        await update.message.reply_text(
+            f"📝 Catatan tersimpan untuk {note_date.strftime('%d-%m-%Y')} (#{note_id})."
+        )
+
     async def cmd_archive(self, update: Update, context) -> None:
         text = " ".join(context.args).strip()
+        user_id = update.effective_user.id
+        if not text:
+            tasks = self.tasks.list_all_archive(user_id)
+            if not tasks:
+                await update.message.reply_text("Belum ada arsip yang tersimpan.")
+                return
+
+            lines = ["🗄️ <b>ARSIP SEMUA TAHUN</b>"]
+            previous_year = None
+            previous_period = None
+            for task in tasks:
+                year = int(task["created_at"][:4])
+                month = int(task["created_at"][5:7])
+                period = (year, month)
+                if year != previous_year:
+                    lines.extend(["", "━━━━━━━━━━━━━━━━", f"📅 <b>{year}</b>"])
+                    previous_year = year
+                if period != previous_period:
+                    lines.append(f"──── {ARCHIVE_MONTH_NAMES[month - 1]} ────")
+                    previous_period = period
+                status = "✅" if task["status"] == "done" else "⬜"
+                lines.append(
+                    f"{status} #{task['original_id']} "
+                    f"[{format_task_date(task['created_at'])}] "
+                    f"{html.escape(task['task_text'])}"
+                )
+
+            for message in _chunk_archive_lines(lines):
+                await update.message.reply_text(message, parse_mode="HTML")
+            return
+
         try:
             year, month = parse_archive_period(text, time.localtime().tm_year)
         except ValueError as exc:
             await update.message.reply_text(str(exc))
             return
-        user_id = update.effective_user.id
         if month is None:
             period_label = str(year)
             tasks = self.tasks.list_archive_year(user_id, year)
@@ -185,3 +292,31 @@ class CommandHandlers:
 
     async def cmd_ping(self, update: Update, context) -> None:
         await update.message.reply_text("pong")
+
+
+def _chunk_archive_lines(lines: list[str], limit: int = 3800) -> list[str]:
+    """Split archive output into Telegram-safe HTML messages."""
+    return _chunk_message_lines(lines[0], lines[1:], limit)
+
+
+def _chunk_message_lines(title: str, lines: list[str], limit: int = 3800) -> list[str]:
+    """Split line-based output into Telegram-safe messages."""
+    chunks = []
+    current = [title]
+    for line in lines:
+        if len("\n".join([*current, line])) > limit and len(current) > 1:
+            chunks.append("\n".join(current))
+            current = [f"{title} (lanjutan)"]
+        current.append(line)
+    if len(current) > 1 or not chunks:
+        chunks.append("\n".join(current))
+    return chunks
+
+
+def _parse_note_date(text: str) -> date | None:
+    """Parse an exact ISO date argument, otherwise treat it as note text."""
+    try:
+        parsed_date = date.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed_date if parsed_date.isoformat() == text else None

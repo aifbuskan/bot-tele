@@ -15,6 +15,21 @@ ARCHIVE_MONTH_LABELS = (
     "Des",
 )
 
+ARCHIVE_MONTH_NAMES = (
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+)
+
 
 def format_task_date(created_at: str) -> str:
     """Format a SQLite timestamp as DD-MM-YYYY."""

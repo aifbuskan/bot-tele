@@ -7,7 +7,9 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 ## Fitur
 
 - `/start`, `/help`
-- `/add <teks>[, <teks>, ...]`, `/list`, `/done <id>`, `/delete <id>`
+- `/add <teks>[, <teks>, ...]`, `/list`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
+- `/stats` untuk ringkasan task aktif dan arsip
+- `/note <teks>` untuk catatan harian; `/note` membaca hari ini dan `/note YYYY-MM-DD` membaca tanggal tertentu
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
 - `/archive [tahun] [bulan]` untuk semua arsip tahun ini, bulan tertentu, atau tahun kustom
 - Tanggal pembuatan task pada `/list` dan `/archive`
@@ -19,7 +21,7 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 
 Contoh `/add task1, task2, task3` menambahkan tiga task sekaligus. Maksimal 10 task per command dan tiap task maksimal 500 karakter.
 
-Contoh `/archive`: tanpa argumen menampilkan arsip tahun berjalan; `/archive 3` atau `/archive Mar` memilih bulan Maret pada tahun berjalan; `/archive 2025 Okt` memilih Oktober 2025. Nama bulan Indonesia dan Inggris, singkatan, nomor bulan, serta format lama `YYYY-MM` didukung.
+`/archive` tanpa argumen menampilkan semua tahun, dipisah per tahun dan bulan dengan tahun terbaru lebih dulu. `/archive 2026` memfilter tahun 2026; `/archive 3` atau `/archive Mar` memilih bulan Maret tahun berjalan; `/archive 2025 Okt` memilih Oktober 2025. Nama bulan Indonesia dan Inggris, singkatan, nomor bulan, serta format lama `YYYY-MM` didukung.
 
 `/ask` mengirim prompt, maksimal 30 task pending bulan berjalan, dan semua task selesai pengguna (termasuk arsip) ke Groq agar saran lebih relevan. Bot memberi tahu sebelum mengirim; data pengguna lain tidak disertakan.
 
@@ -137,7 +139,7 @@ Migrasi mengarsipkan task dari bulan sebelumnya dan memberi nomor ulang task akt
 
 ## Rollback
 
-Untuk rollback kode, redeploy versi sebelumnya dan biarkan tabel `processed_updates` serta `task_id_period` tetap ada. Migrasi ID tidak menghapus task, tetapi mengubah ID task aktif; pulihkan backup database yang dibuat sebelum migrasi bila perlu mengembalikan ID lama.
+Untuk rollback kode, redeploy versi sebelumnya dan biarkan tabel `processed_updates`, `task_id_period`, dan `daily_notes` tetap ada. Migrasi ID tidak menghapus task, tetapi mengubah ID task aktif; pulihkan backup database yang dibuat sebelum migrasi bila perlu mengembalikan ID lama.
 
 Untuk menghentikan penerimaan update Telegram:
 

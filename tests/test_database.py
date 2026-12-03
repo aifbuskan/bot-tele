@@ -8,15 +8,20 @@ import pytest
 # Semua aksi database diuji melalui fungsi publik, bukan query langsung.
 import database
 from database import (
+    db_add_daily_note,
     db_add_task,
     db_add_task_once,
     db_add_tasks_once,
     db_archive_old_tasks,
     db_delete_task,
     db_done_task,
+    db_edit_task,
+    db_get_task_stats,
     db_init_database,
+    db_list_all_archive,
     db_list_archive,
     db_list_archive_year,
+    db_list_daily_notes,
     db_list_done_tasks,
     db_list_tasks,
     db_migrate_monthly_task_ids,
@@ -64,6 +69,16 @@ def test_crud_and_user_isolation(tmp_path):
     assert db_list_tasks(10, db_path=db_path) == []
 
 
+def test_edit_task_enforces_user_ownership(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    task_id = db_add_task(10, "Teks lama", db_path)
+
+    assert not db_edit_task(20, task_id, "Tidak boleh", db_path)
+    assert db_edit_task(10, task_id, "Teks baru", db_path)
+    assert db_list_tasks(10, db_path=db_path)[0]["task_text"] == "Teks baru"
+
+
 def test_add_task_once_deduplicates_telegram_update(tmp_path):
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)
@@ -97,6 +112,7 @@ def test_database_init_migrates_existing_tasks_without_data_loss(tmp_path):
     assert len(tasks) == 1
     assert tasks[0]["task_text"] == "Task lama"
     assert db_add_task_once(10, "Task baru", 987655, db_path) is not None
+    assert db_add_daily_note(10, "2026-12-03", "Catatan migrasi", db_path) > 0
 
 
 def test_add_task_once_remains_deduplicated_after_task_deletion(tmp_path):
@@ -232,6 +248,37 @@ def test_year_archive_filters_by_year_and_user(tmp_path):
     assert [task["task_text"] for task in tasks] == ["Jan", "Nov"]
 
 
+def test_all_archive_includes_active_and_archived_tasks_for_user_in_reverse_period_order(
+    tmp_path,
+):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany(
+            "INSERT INTO tasks_archive "
+            "(original_id, user_id, task_text, status, created_at) "
+            "VALUES (?, ?, ?, 'done', ?)",
+            [
+                (1, 10, "Arsip Feb 2025", "2025-02-05 10:00:00"),
+                (2, 10, "Arsip Nov 2026", "2026-11-05 10:00:00"),
+                (3, 20, "Task user lain", "2027-01-05 10:00:00"),
+            ],
+        )
+        conn.execute(
+            "INSERT INTO tasks (user_id, task_text, status, created_at) "
+            "VALUES (10, 'Aktif Jan 2027', 'pending', '2027-01-02 10:00:00')"
+        )
+
+    tasks = db_list_all_archive(10, db_path)
+
+    assert [task["task_text"] for task in tasks] == [
+        "Aktif Jan 2027",
+        "Arsip Nov 2026",
+        "Arsip Feb 2025",
+    ]
+    assert all("user_id" not in task or task["user_id"] == 10 for task in tasks)
+
+
 def test_list_done_tasks_includes_active_and_archived_for_user(tmp_path):
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)
@@ -257,6 +304,52 @@ def test_list_done_tasks_includes_active_and_archived_for_user(tmp_path):
     assert {task["task_text"] for task in completed} == {"Selesai aktif", "Selesai arsip"}
     assert all(task["status"] == "done" for task in completed)
     assert {task["source"] for task in completed} == {"active", "archive"}
+
+
+def test_task_stats_count_active_and_archived_by_status_and_user(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    pending_id = db_add_task(10, "Pending", db_path)
+    done_id = db_add_task(10, "Done", db_path)
+    assert db_done_task(10, done_id, db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany(
+            "INSERT INTO tasks_archive (original_id, user_id, task_text, status, created_at) "
+            "VALUES (?, ?, ?, ?, '2025-01-01 10:00:00')",
+            [
+                (pending_id, 10, "Arsip pending", "pending"),
+                (done_id, 10, "Arsip done", "done"),
+                (3, 20, "User lain", "done"),
+            ],
+        )
+
+    assert db_get_task_stats(10, db_path) == {
+        "active_pending": 1,
+        "active_done": 1,
+        "archive_pending": 1,
+        "archive_done": 1,
+    }
+    assert db_get_task_stats(20, db_path) == {
+        "active_pending": 0,
+        "active_done": 0,
+        "archive_pending": 0,
+        "archive_done": 1,
+    }
+
+
+def test_daily_notes_are_scoped_by_user_and_date(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    first_id = db_add_daily_note(10, "2026-12-03", "Catatan pertama", db_path)
+    second_id = db_add_daily_note(10, "2026-12-03", "Catatan kedua", db_path)
+    db_add_daily_note(10, "2026-12-02", "Kemarin", db_path)
+    db_add_daily_note(20, "2026-12-03", "User lain", db_path)
+
+    notes = db_list_daily_notes(10, "2026-12-03", db_path)
+    assert [note["note_text"] for note in notes] == ["Catatan kedua", "Catatan pertama"]
+    assert [note["id"] for note in notes] == [second_id, first_id]
+    assert db_list_daily_notes(20, "2026-12-03", db_path)[0]["note_text"] == "User lain"
 
 
 def test_archive_month_includes_active_and_archived_tasks(tmp_path):

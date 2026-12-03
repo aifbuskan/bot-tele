@@ -81,12 +81,14 @@ SQLite menyimpan tabel berikut sesuai skema pada `AGENTS.md`:
 - `tasks_archive`: salinan task dari bulan yang sudah lewat, termasuk `original_id` dan `archived_at`.
 - `processed_updates`: ledger `update_id` Telegram yang sudah membuat task, agar retry `/add` tetap idempoten setelah restart, penghapusan, atau pengarsipan task.
 - `task_id_period`: bulan lokal terakhir saat ID task aktif disusun ulang.
+- `daily_notes`: catatan harian pengguna, dengan tanggal lokal dan isi catatan.
 
 `id` adalah identitas task aktif dan dimulai dari 1 setiap bulan. Saat bulan lokal berubah, task lama dipindahkan ke arsip dan task aktif yang tersisa disusun ulang berdasarkan waktu pembuatan; SQLite sequence ikut diselaraskan. ID arsip menggunakan `original_id` dan boleh berulang antarbulan. Query `/done` dan `/delete` membatasi `id` serta `user_id` dalam statement yang sama.
 
 Semua koneksi dibuka per operasi, mengaktifkan foreign keys dan WAL, lalu ditutup. Statement memakai placeholder `?`. Perubahan data berjalan di transaksi; operasi arsip dan penomoran ulang berlangsung atomik.
 
 Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')`. `/list` dan `/archive` menampilkan tanggal pembuatan sebagai `DD-MM-YYYY`. `processed_updates` dan `task_id_period` dibuat additive oleh inisialisasi skema. Migrasi `scripts/migrate_monthly_task_ids.py` mengarsipkan task bulan lama dan menyusun ulang ID task aktif bulan ini tanpa menghapus data. Pergantian bulan mengikuti waktu lokal SQLite (`now`, `localtime`); samakan zona waktu server dengan waktu operasional yang diharapkan.
+Catatan dibuat dalam tabel `daily_notes` melalui migrasi additive. Handler menentukan tanggal menggunakan zona `TZ`; query catatan selalu dibatasi dengan `user_id` dan tanggal.
 
 ## 5. Alur Utama
 
@@ -112,8 +114,11 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 
 - `/list` menampilkan semua task aktif milik user, dengan status pending dan done. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
 - `/done <id>` memvalidasi ID angka lalu memperbarui hanya baris milik user tersebut.
+- `/edit <id> <teks>` memvalidasi ID dan panjang teks, lalu mengubah hanya task aktif milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.
-- `/archive [tahun] [bulan]` default ke seluruh arsip tahun berjalan; nomor/nama bulan memakai tahun berjalan, dan pasangan tahun+bulan memilih periode kustom. Format lama `YYYY-MM` tetap didukung. Query hanya membaca arsip user tersebut.
+- `/stats` menghitung jumlah task aktif dan arsip per status untuk user pemanggil.
+- `/note <teks>` menyimpan catatan pada tanggal di zona `TZ`; `/note` membaca hari ini, sedangkan `/note YYYY-MM-DD` membaca tanggal lain. Beberapa catatan per hari diperbolehkan.
+- `/archive` tanpa argumen menampilkan task aktif dan arsip lintas tahun dalam kelompok tahun/bulan, terbaru lebih dulu, dengan pemisah visual. `/archive [tahun] [bulan]` memfilter periode; nomor/nama bulan tanpa tahun memakai tahun berjalan. Format lama `YYYY-MM` tetap didukung. Query hanya membaca data user tersebut.
 - `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, mengambil hanya task user tersebut pada bulan aktif, memberi pemberitahuan, lalu memanggil Groq di thread terpisah agar event loop tidak terblokir.
 - `/start`, `/help`, dan `/ping` tidak mengubah database.
 - Pesan atau command yang tidak dikenali mendapat petunjuk `/help`.

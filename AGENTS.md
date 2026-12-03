@@ -89,12 +89,22 @@ CREATE TABLE IF NOT EXISTS task_id_period (
     month     TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS daily_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    note_date  TEXT    NOT NULL,
+    note_text  TEXT    NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_user_status
     ON tasks(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created
     ON tasks(created_at);
 CREATE INDEX IF NOT EXISTS idx_archive_month
     ON tasks_archive(substr(created_at, 1, 7));
+CREATE INDEX IF NOT EXISTS idx_daily_notes_user_date
+    ON daily_notes(user_id, note_date);
 ```
 
 Aturan:
@@ -113,8 +123,11 @@ Aturan:
 | `/add` | teks wajib; item dipisahkan koma | Tambah hingga 10 task pending |
 | `/list` | — | Semua task aktif, pending dan done |
 | `/done` | `<id>` | Tandai task milik user selesai |
+| `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
 | `/delete` | `<id>` | Hapus task milik user |
-| `/archive` | `[tahun] [bulan]` | Tampilkan arsip tahun berjalan; bulan angka/nama opsional, tahun dapat dikustom |
+| `/stats` | — | Ringkasan task aktif dan arsip |
+| `/note` | `[teks atau YYYY-MM-DD]` | Simpan catatan hari ini; tanpa argumen tampilkan catatan hari ini, tanggal menampilkan catatan tanggal tersebut |
+| `/archive` | `[tahun] [bulan]` | Tanpa argumen tampilkan semua arsip dikelompokkan per tahun dan bulan; filter tahun/bulan opsional |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
 
 Aturan tambahan:
@@ -123,9 +136,12 @@ Aturan tambahan:
 - ID task aktif dimulai dari 1 setiap bulan. Saat bulan berganti, task lama diarsipkan dan ID task aktif bulan baru disusun ulang dalam transaksi.
 - `/add task1, task2, task3` menambahkan beberapa task dalam satu command; item kosong ditolak.
 - Maksimal 10 task per command `/add`; `task_text` maksimal 500 karakter per item.
+- `/edit <id> <teks>` hanya mengubah task aktif milik user; teks maksimal 500 karakter.
+- `/stats` menghitung task pending/selesai yang aktif dan diarsipkan milik user.
+- `/note <teks>` menambahkan catatan bertanggal lokal; beberapa catatan per hari didukung. `/note` menampilkan catatan hari ini dan `/note YYYY-MM-DD` menampilkan tanggal tertentu. Catatan maksimal 3000 karakter.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
-- `/archive` tanpa argumen menampilkan semua arsip tahun berjalan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. Format lama `YYYY-MM` tetap diterima.
+- `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. `/archive 2026` memilih semua arsip tahun 2026. Format lama `YYYY-MM` tetap diterima.
 - `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
 - `/ask` mengirim prompt command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik user dari tabel aktif maupun arsip ke Groq; task selesai tidak boleh dipangkas berdasarkan jumlah atau panjang teks. Beri tahu user sebelum request dikirim.
 - Request Groq harus memakai timeout dan tidak boleh memblokir event loop handler.
@@ -298,6 +314,7 @@ Perubahan skema:
 - Wajib melalui migrasi baru.
 - Pembuatan tabel `processed_updates` merupakan migrasi additive; `db_init_database()` harus mempertahankan semua tabel dan task lama.
 - `task_id_period` dibuat additive. Migrasi `migrate_monthly_task_ids.py` mengarsipkan task bulan lama dan menyusun ulang ID task aktif bulan ini mulai dari 1 tanpa menghapus teks/status task.
+- Tabel `daily_notes` dibuat additive oleh `db_init_database()` dan tidak mengubah data tabel lama.
 - Tidak boleh menghapus atau mengubah tabel lama melalui `scripts/init_db.py`.
 - Wajib diperbarui pada README dan dokumentasi rollback.
 - Wajib memiliki test backward compatibility.

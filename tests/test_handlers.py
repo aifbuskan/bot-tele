@@ -1,6 +1,7 @@
 """Unit test handler command through the application service boundary."""
 
 import asyncio
+from datetime import datetime as DateTime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -12,6 +13,7 @@ class FakeTaskService:
         self.active = []
         self.year = []
         self.month = []
+        self.all_archive = []
 
     def list_active(self, user_id):
         return self.active
@@ -23,6 +25,10 @@ class FakeTaskService:
     def list_archive_month(self, user_id, month):
         self.month_call = (user_id, month)
         return self.month
+
+    def list_all_archive(self, user_id):
+        self.all_archive_call = user_id
+        return self.all_archive
 
 
 def test_list_includes_tasks_from_different_months(monkeypatch):
@@ -52,12 +58,29 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
     assert "[01-12-2026]" in message
 
 
-def test_archive_defaults_to_current_year(monkeypatch):
+def test_archive_without_args_groups_all_years_and_months():
     service = FakeTaskService()
+    service.all_archive = [
+        {
+            "original_id": 1,
+            "created_at": "2027-01-03 10:00:00",
+            "status": "pending",
+            "task_text": "Aktif baru",
+        },
+        {
+            "original_id": 2,
+            "created_at": "2026-12-30 10:00:00",
+            "status": "done",
+            "task_text": "Task <selesai>",
+        },
+        {
+            "original_id": 3,
+            "created_at": "2026-02-01 10:00:00",
+            "status": "pending",
+            "task_text": "Task lama",
+        },
+    ]
     handlers = CommandHandlers(service)
-    monkeypatch.setattr(
-        "telegram_handlers.commands.time.localtime", lambda: SimpleNamespace(tm_year=2026)
-    )
     update = SimpleNamespace(
         effective_user=SimpleNamespace(id=42),
         message=SimpleNamespace(reply_text=AsyncMock()),
@@ -65,8 +88,27 @@ def test_archive_defaults_to_current_year(monkeypatch):
 
     asyncio.run(handlers.cmd_archive(update, SimpleNamespace(args=[])))
 
-    assert service.year_call == (42, 2026)
-    update.message.reply_text.assert_awaited_once_with("Tidak ada arsip untuk 2026.")
+    assert service.all_archive_call == 42
+    message = update.message.reply_text.await_args.args[0]
+    assert message.index("2027") < message.index("2026")
+    assert message.index("Desember") < message.index("Februari")
+    assert "━━━━━━━━━━━━━━━━" in message
+    assert "──── Desember ────" in message
+    assert "Task &lt;selesai&gt;" in message
+    update.message.reply_text.assert_awaited_once()
+
+
+def test_archive_without_args_reports_empty_archive():
+    service = FakeTaskService()
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_archive(update, SimpleNamespace(args=[])))
+
+    update.message.reply_text.assert_awaited_once_with("Belum ada arsip yang tersimpan.")
 
 
 def test_archive_accepts_month_name_and_custom_year(monkeypatch):
@@ -103,6 +145,106 @@ def test_delete_logs_missing_task_without_task_content(caplog):
         "Task tidak ditemukan atau bukan milik kamu."
         in update.message.reply_text.await_args.args[0]
     )
+
+
+def test_edit_updates_task_text_for_user():
+    service = FakeTaskService()
+    service.edit = Mock(return_value=True)
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_edit(update, SimpleNamespace(args=["7", "Tugas", "baru"])))
+
+    service.edit.assert_called_once_with(42, 7, "Tugas baru")
+    update.message.reply_text.assert_awaited_once_with("✏️ Task #7 berhasil diperbarui.")
+
+
+def test_edit_reports_task_not_owned():
+    service = FakeTaskService()
+    service.edit = Mock(return_value=False)
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_edit(update, SimpleNamespace(args=["7", "Tugas", "baru"])))
+
+    update.message.reply_text.assert_awaited_once_with(
+        "Task tidak ditemukan atau bukan milik kamu."
+    )
+
+
+def test_stats_reports_active_and_archived_counts():
+    service = FakeTaskService()
+    service.stats = Mock(
+        return_value={
+            "active_pending": 2,
+            "active_done": 3,
+            "archive_pending": 4,
+            "archive_done": 5,
+        }
+    )
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_stats(update, SimpleNamespace()))
+
+    message = update.message.reply_text.await_args.args[0]
+    assert "Aktif: 5" in message
+    assert "Arsip: 9" in message
+    assert "Selesai sepanjang waktu: 8" in message
+
+
+def test_note_saves_entry_with_configured_local_date(monkeypatch):
+    class FrozenDateTime:
+        @staticmethod
+        def now(tz=None):
+            return DateTime(2026, 12, 3, 10, 0, tzinfo=tz)
+
+    monkeypatch.setattr("telegram_handlers.commands.datetime", FrozenDateTime)
+    service = FakeTaskService()
+    service.add_daily_note = Mock(return_value=15)
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["Hari", "yang", "baik"])))
+
+    service.add_daily_note.assert_called_once_with(42, "2026-12-03", "Hari yang baik")
+    update.message.reply_text.assert_awaited_once_with(
+        "📝 Catatan tersimpan untuk 03-12-2026 (#15)."
+    )
+
+
+def test_note_shows_entries_for_requested_date():
+    service = FakeTaskService()
+    service.list_daily_notes = Mock(
+        return_value=[
+            {"note_text": "Catatan kedua"},
+            {"note_text": "Catatan pertama"},
+        ]
+    )
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["2026-12-02"])))
+
+    service.list_daily_notes.assert_called_once_with(42, "2026-12-02")
+    message = update.message.reply_text.await_args.args[0]
+    assert "Catatan 02-12-2026" in message
+    assert message.index("Catatan pertama") < message.index("Catatan kedua")
 
 
 def test_add_duplicate_update_does_not_confirm_or_add_again():

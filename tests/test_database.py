@@ -25,6 +25,7 @@ from database import (
     db_list_archive_year,
     db_list_daily_notes,
     db_list_done_tasks,
+    db_list_pending_tasks,
     db_list_tasks,
     db_migrate_monthly_task_ids,
 )
@@ -69,6 +70,20 @@ def test_crud_and_user_isolation(tmp_path):
     assert not db_done_task(20, task_id, db_path)
     assert db_delete_task(10, task_id, db_path)
     assert db_list_tasks(10, db_path=db_path) == []
+
+
+def test_list_pending_tasks_filters_status_and_user(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    pending_id = db_add_task(10, "Masih pending", db_path)
+    done_id = db_add_task(10, "Sudah selesai", db_path)
+    db_add_task(20, "Pending milik lain", db_path)
+    assert db_done_task(10, done_id, db_path)
+
+    pending = db_list_pending_tasks(10, db_path=db_path)
+
+    assert [task["id"] for task in pending] == [pending_id]
+    assert pending[0]["task_text"] == "Masih pending"
 
 
 def test_edit_task_enforces_user_ownership(tmp_path):

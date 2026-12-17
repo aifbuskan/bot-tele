@@ -8,10 +8,11 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 
 - Dashboard React dengan login Telegram terverifikasi untuk task, arsip, statistik, dan jurnal
 - `/start`, `/help`
-- `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
+- `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/pending`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
 - `/stats` untuk ringkasan task aktif dan arsip
 - `/note <teks>` menambah catatan; `/note` membaca hari ini, `/note YYYY-MM-DD` membaca tanggal tertentu, `/note edit <id> <teks>` mengubah, dan `/note delete <id>` menghapus
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
+- `/pending` menampilkan hanya task aktif berstatus pending milik user
 - `/archive [tahun] [bulan]` untuk semua arsip tahun ini, bulan tertentu, atau tahun kustom
 - Tanggal pembuatan task pada `/list` dan `/archive`
 - `/ask <pertanyaan>` untuk bantuan Groq AI

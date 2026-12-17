@@ -114,7 +114,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 
 ### Perintah lain
 
-- `/list` menampilkan semua task aktif milik user, dengan status pending dan done. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
+- `/list` menampilkan semua task aktif milik user, dengan status pending dan done. `/pending` menampilkan hanya task aktif berstatus pending milik user. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
 - `/done <id>` memvalidasi ID angka lalu memperbarui hanya baris milik user tersebut.
 - `/edit <id> <teks>` memvalidasi ID dan panjang teks, lalu mengubah hanya task aktif milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.

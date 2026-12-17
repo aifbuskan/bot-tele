@@ -77,4 +77,4 @@ def test_new_commands_are_registered(monkeypatch):
         if isinstance(handler, CommandHandler)
     }
 
-    assert {"edit", "stats", "note"} <= commands
+    assert {"edit", "stats", "note", "pending"} <= commands

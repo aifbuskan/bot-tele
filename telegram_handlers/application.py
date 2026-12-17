@@ -17,6 +17,7 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("help", handlers.cmd_help))
     application.add_handler(CommandHandler("add", handlers.cmd_add))
     application.add_handler(CommandHandler("list", handlers.cmd_list))
+    application.add_handler(CommandHandler("pending", handlers.cmd_pending))
     application.add_handler(CommandHandler("done", handlers.cmd_done))
     application.add_handler(CommandHandler("edit", handlers.cmd_edit))
     application.add_handler(CommandHandler("delete", handlers.cmd_delete))

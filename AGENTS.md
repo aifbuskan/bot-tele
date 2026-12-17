@@ -128,6 +128,7 @@ Aturan:
 | `/help` | — | Penjelasan tiap command |
 | `/add` | teks wajib; item dipisahkan koma; `--due YYYY-MM-DD` opsional | Tambah hingga 10 task pending dengan tenggat opsional bersama |
 | `/list` | — | Semua task aktif, pending dan done |
+| `/pending` | — | Semua task aktif berstatus pending milik user |
 | `/done` | `<id>` | Tandai task milik user selesai |
 | `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
 | `/delete` | `<id>` | Hapus task milik user |

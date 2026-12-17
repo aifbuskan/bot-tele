@@ -32,6 +32,7 @@ class CommandHandlers:
             "Halo! Saya bot to-do list.\n\n"
             "/add <teks>[, <teks>, ...] [--due YYYY-MM-DD] — tambah task, opsional tenggat\n"
             "/list — lihat semua task aktif\n"
+            "/pending — lihat task yang belum selesai\n"
             "/done <id> — tandai task selesai\n"
             "/edit <id> <teks> — ubah task\n"
             "/delete <id> — hapus task\n"
@@ -48,6 +49,7 @@ class CommandHandlers:
             "<b>/add &lt;teks&gt;[, &lt;teks&gt;, ...] [--due YYYY-MM-DD]</b> — tambah hingga "
             "10 task dengan tenggat opsional yang sama; maks. 500 karakter per task\n"
             "<b>/list</b> — tampilkan semua task aktif\n"
+            "<b>/pending</b> — tampilkan hanya task aktif yang belum selesai\n"
             "<b>/done &lt;id&gt;</b> — tandai task selesai\n"
             "<b>/edit &lt;id&gt; &lt;teks&gt;</b> — ubah task aktif (maks. 500 karakter)\n"
             "<b>/delete &lt;id&gt;</b> — hapus task\n"
@@ -131,6 +133,22 @@ class CommandHandlers:
             status = "✅" if task["status"] == "done" else "⬜"
             lines.append(
                 f"{status} <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
+                f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                f"{_format_due_date(task.get('due_date'))}"
+            )
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def cmd_pending(self, update: Update, context) -> None:
+        """Tampilkan task aktif berstatus pending milik pengguna."""
+        user_id = update.effective_user.id
+        tasks = self.tasks.list_pending(user_id)
+        if not tasks:
+            await update.message.reply_text("Tidak ada task pending. Semua task sudah selesai!")
+            return
+        lines = ["⬜ <b>TASK PENDING</b>", "━━━━━━━━━━━━━━━━"]
+        for task in tasks:
+            lines.append(
+                f"⬜ <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
                 f"   🗓 Dibuat {format_task_date(task['created_at'])}"
                 f"{_format_due_date(task.get('due_date'))}"
             )

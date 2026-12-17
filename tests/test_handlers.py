@@ -14,6 +14,11 @@ class FakeTaskService:
         self.year = []
         self.month = []
         self.all_archive = []
+        self.pending = []
+
+    def list_pending(self, user_id):
+        self.pending_call = user_id
+        return self.pending
 
     def list_active(self, user_id):
         return self.active
@@ -63,6 +68,46 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
     assert "Task baru" in message
     assert "Dibuat 30-11-2025" in message
     assert "Dibuat 01-12-2026" in message
+
+
+def test_pending_lists_only_pending_tasks():
+    service = FakeTaskService()
+    service.pending = [
+        {
+            "id": 7,
+            "created_at": "2026-12-17 10:00:00",
+            "status": "pending",
+            "task_text": "Belajar <Python>",
+            "due_date": "2026-12-20",
+        }
+    ]
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_pending(update, SimpleNamespace()))
+
+    assert service.pending_call == 42
+    message = update.message.reply_text.await_args.args[0]
+    assert "<b>TASK PENDING</b>" in message
+    assert "Belajar &lt;Python&gt;" in message
+    assert "Tenggat 20-12-2026" in message
+
+
+def test_pending_reports_empty_list():
+    handlers = CommandHandlers(FakeTaskService())
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_pending(update, SimpleNamespace()))
+
+    update.message.reply_text.assert_awaited_once_with(
+        "Tidak ada task pending. Semua task sudah selesai!"
+    )
 
 
 def test_archive_without_args_groups_all_years_and_months():

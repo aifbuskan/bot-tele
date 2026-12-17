@@ -220,6 +220,13 @@ def db_list_tasks(
         return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
+def db_list_pending_tasks(user_id: int, db_path: Path | str = DB_PATH) -> list[dict[str, Any]]:
+    """Ambil task aktif berstatus pending milik user."""
+    sql = "SELECT * FROM tasks WHERE user_id = ? AND status = 'pending' ORDER BY id"
+    with db_connect(db_path) as conn:
+        return [dict(row) for row in conn.execute(sql, (user_id,)).fetchall()]
+
+
 def db_list_done_tasks(user_id: int, db_path: Path | str = DB_PATH) -> list[dict[str, Any]]:
     """Ambil semua task selesai milik user, termasuk task yang sudah diarsipkan."""
     sql = """

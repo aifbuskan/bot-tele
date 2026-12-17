@@ -14,6 +14,7 @@ cmd_start = _handlers.cmd_start
 cmd_help = _handlers.cmd_help
 cmd_add = _handlers.cmd_add
 cmd_list = _handlers.cmd_list
+cmd_pending = _handlers.cmd_pending
 cmd_done = _handlers.cmd_done
 cmd_edit = _handlers.cmd_edit
 cmd_delete = _handlers.cmd_delete

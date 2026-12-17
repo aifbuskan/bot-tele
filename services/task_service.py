@@ -20,6 +20,7 @@ from database import (
     db_list_archive_year,
     db_list_daily_notes,
     db_list_done_tasks,
+    db_list_pending_tasks,
     db_list_tasks,
 )
 
@@ -99,6 +100,10 @@ class TaskService:
     def list_all_archive(self, user_id: int) -> list[dict[str, Any]]:
         """List all active and archived tasks for one user."""
         return db_list_all_archive(user_id, *self._path_args())
+
+    def list_pending(self, user_id: int) -> list[dict[str, Any]]:
+        """List active pending tasks owned by a user."""
+        return db_list_pending_tasks(user_id, *self._path_args())
 
     def list_done(self, user_id: int) -> list[dict[str, Any]]:
         """List all completed tasks owned by a user."""

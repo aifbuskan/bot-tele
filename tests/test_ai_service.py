@@ -89,6 +89,58 @@ def test_ask_groq_includes_all_completed_tasks_without_truncating(monkeypatch):
     assert sent_tasks[-1]["done_at"] == "2025-09-11 10:00:00"
 
 
+def test_monthly_recap_sends_grounded_context_and_bounds_story_text(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Rekap bulan ini."}}]}
+
+    def fake_post(url, **kwargs):
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setattr("ai_service.GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(requests, "post", fake_post)
+    stats = {
+        "tasks_created": 2,
+        "tasks_pending": 1,
+        "tasks_created_and_done": 1,
+        "tasks_completed": 1,
+        "stories_count": 2,
+    }
+    tasks = [
+        {
+            "created_in_month": True,
+            "completed_in_month": False,
+            "status": "pending",
+            "created_at": "2026-03-02 09:00:00",
+            "done_at": None,
+            "task_text": "Belajar <Python>",
+        }
+    ]
+    stories = [
+        {"note_date": "2026-03-02", "note_text": "Momen pertama"},
+        {"note_date": "2026-03-03", "note_text": "x" * ai_service.RECAP_CONTEXT_MAX_CHARS},
+    ]
+
+    answer = ai_service.create_monthly_recap("2026-03", stats, tasks, stories)
+
+    assert answer == "Rekap bulan ini."
+    assert captured["headers"]["Authorization"] == "Bearer test-key"
+    assert captured["timeout"] == (5, 20)
+    assert captured["json"]["max_tokens"] == 800
+    content = captured["json"]["messages"][1]["content"]
+    assert "2026-03" in content
+    assert '"tasks_created": 2' in content
+    assert "Belajar <Python>" in content
+    assert "Momen pertama" in content
+    assert '"stories": 1' in content
+
+
 def test_ask_groq_requires_api_key(monkeypatch):
     monkeypatch.setattr("ai_service.GROQ_API_KEY", "")
 

@@ -3,11 +3,13 @@
 # sqlite3 dipakai test untuk menyisipkan data lama sebagai skenario arsip.
 import sqlite3
 import stat
+from datetime import date
 
 import pytest
 
 # Semua aksi database diuji melalui fungsi publik, bukan query langsung.
 import database
+import services.task_service as task_service_module
 from database import (
     db_add_daily_note,
     db_add_task,
@@ -21,6 +23,7 @@ from database import (
     db_done_task,
     db_edit_daily_note,
     db_edit_task,
+    db_get_monthly_recap_data,
     db_get_operational_metrics,
     db_get_task_stats,
     db_init_database,
@@ -34,6 +37,7 @@ from database import (
     db_migrate_monthly_task_ids,
     db_prune_processed_updates,
 )
+from services.task_service import TaskService
 
 
 def test_database_connections_are_closed(tmp_path, monkeypatch):
@@ -487,6 +491,73 @@ def test_daily_notes_are_scoped_by_user_and_date(tmp_path):
     assert [note["note_text"] for note in notes] == ["Catatan kedua", "Catatan pertama"]
     assert [note["id"] for note in notes] == [second_id, first_id]
     assert db_list_daily_notes(20, "2026-12-03", db_path)[0]["note_text"] == "User lain"
+
+
+def test_monthly_recap_data_combines_created_and_completed_tasks_and_scopes_user(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    pending_id = db_add_task(10, "Task belum selesai", db_path)
+    done_id = db_add_task(10, "Task dibuat dan selesai", db_path)
+    earlier_done_id = db_add_task(10, "Task lama selesai bulan ini", db_path)
+    other_user_id = db_add_task(20, "Data privat user lain", db_path)
+    with db_connect(db_path) as conn:
+        conn.executemany(
+            "UPDATE tasks SET created_at = ?, status = ?, done_at = ? WHERE id = ?",
+            [
+                ("2026-03-10 09:00:00", "pending", None, pending_id),
+                ("2026-03-11 09:00:00", "done", "2026-03-12 10:00:00", done_id),
+                ("2026-02-10 09:00:00", "done", "2026-03-13 10:00:00", earlier_done_id),
+                ("2026-03-14 09:00:00", "done", "2026-03-15 10:00:00", other_user_id),
+            ],
+        )
+    db_add_daily_note(10, "2026-03-12", "Cerita bulan ini", db_path)
+    db_add_daily_note(20, "2026-03-12", "Story privat user lain", db_path)
+
+    result = db_get_monthly_recap_data(
+        10,
+        "2026-02-28 17:00:00",
+        "2026-03-31 17:00:00",
+        "2026-03-01",
+        "2026-04-01",
+        db_path,
+    )
+
+    assert [task["task_text"] for task in result["tasks"]] == [
+        "Task lama selesai bulan ini",
+        "Task belum selesai",
+        "Task dibuat dan selesai",
+    ]
+    assert result["stats"] == {
+        "tasks_created": 2,
+        "tasks_pending": 1,
+        "tasks_created_and_done": 1,
+        "tasks_completed": 2,
+        "stories_count": 1,
+    }
+    assert [story["note_text"] for story in result["stories"]] == ["Cerita bulan ini"]
+
+
+def test_monthly_recap_service_uses_local_month_boundaries(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_monthly_recap_data(*args):
+        captured["args"] = args
+        return {"tasks": [], "stories": [], "stats": {}}
+
+    monkeypatch.setattr(task_service_module, "TZ", "Asia/Jakarta")
+    monkeypatch.setattr(task_service_module, "db_get_monthly_recap_data", fake_monthly_recap_data)
+    db_path = tmp_path / "todo.db"
+
+    TaskService(db_path).monthly_recap_data(42, "2026-03", date(2026, 3, 3))
+
+    assert captured["args"] == (
+        42,
+        "2026-02-28 17:00:00",
+        "2026-03-03 17:00:00",
+        "2026-03-01",
+        "2026-03-04",
+        db_path,
+    )
 
 
 def test_daily_note_edit_and_delete_enforce_ownership(tmp_path):

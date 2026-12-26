@@ -565,6 +565,83 @@ def db_list_archive(
         return [dict(row) for row in rows]
 
 
+def db_get_monthly_recap_data(
+    user_id: int,
+    start_utc: str,
+    end_utc: str,
+    story_start: str,
+    story_end: str,
+    db_path: Path | str = DB_PATH,
+) -> dict[str, Any]:
+    """Return one user's task activity and stories for a local calendar period."""
+    task_rows_sql = """
+        WITH all_tasks AS (
+            SELECT id, user_id, task_text, status, created_at, done_at, due_date,
+                   'active' AS source
+            FROM tasks
+            WHERE user_id = ?
+            UNION ALL
+            SELECT original_id AS id, user_id, task_text, status, created_at, done_at, due_date,
+                   'archive' AS source
+            FROM tasks_archive
+            WHERE user_id = ?
+        )
+        SELECT id, task_text, status, created_at, done_at, due_date, source,
+               (created_at >= ? AND created_at < ?) AS created_in_month,
+               (done_at >= ? AND done_at < ?) AS completed_in_month
+        FROM all_tasks
+        WHERE (created_at >= ? AND created_at < ?)
+           OR (status = 'done' AND done_at >= ? AND done_at < ?)
+        ORDER BY created_at, id
+    """
+    stats_sql = """
+        WITH all_tasks AS (
+            SELECT user_id, status, created_at, done_at FROM tasks WHERE user_id = ?
+            UNION ALL
+            SELECT user_id, status, created_at, done_at
+            FROM tasks_archive WHERE user_id = ?
+        )
+        SELECT
+            SUM(CASE WHEN created_at >= ? AND created_at < ?
+                     THEN 1 ELSE 0 END) AS created_count,
+            SUM(CASE WHEN created_at >= ? AND created_at < ? AND status = 'pending'
+                     THEN 1 ELSE 0 END) AS pending_count,
+            SUM(CASE WHEN created_at >= ? AND created_at < ? AND status = 'done'
+                     THEN 1 ELSE 0 END) AS created_done_count,
+            SUM(CASE WHEN status = 'done' AND done_at >= ? AND done_at < ?
+                     THEN 1 ELSE 0 END) AS completed_count
+        FROM all_tasks
+    """
+    task_period = (start_utc, end_utc)
+    with db_connect(db_path) as conn:
+        conn.execute("BEGIN")
+        tasks = conn.execute(
+            task_rows_sql,
+            (user_id, user_id, *task_period, *task_period, *task_period, *task_period),
+        ).fetchall()
+        stats = conn.execute(
+            stats_sql,
+            (user_id, user_id, *task_period, *task_period, *task_period, *task_period),
+        ).fetchone()
+        stories = conn.execute(
+            "SELECT id, note_date, note_text, created_at FROM daily_notes "
+            "WHERE user_id = ? AND note_date >= ? AND note_date < ? "
+            "ORDER BY note_date, id",
+            (user_id, story_start, story_end),
+        ).fetchall()
+    return {
+        "tasks": [dict(row) for row in tasks],
+        "stories": [dict(row) for row in stories],
+        "stats": {
+            "tasks_created": int(stats["created_count"] or 0),
+            "tasks_pending": int(stats["pending_count"] or 0),
+            "tasks_created_and_done": int(stats["created_done_count"] or 0),
+            "tasks_completed": int(stats["completed_count"] or 0),
+            "stories_count": len(stories),
+        },
+    }
+
+
 def db_list_archive_year(
     user_id: int, year: int, db_path: Path | str = DB_PATH
 ) -> list[dict[str, Any]]:

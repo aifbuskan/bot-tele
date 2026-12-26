@@ -1,11 +1,18 @@
 """Unit test parsing command."""
 
+from datetime import date
+
 # pytest menyediakan parametrized test untuk berbagai input invalid.
 import pytest
 
 # Parser diuji terpisah dari Telegram API agar tidak ada panggilan jaringan.
 from domain.formatting import format_task_date
-from domain.parsing import parse_archive_period, parse_story_command, parse_task_id
+from domain.parsing import (
+    parse_archive_period,
+    parse_recap_month,
+    parse_story_command,
+    parse_task_id,
+)
 
 
 # Semua nilai ini tidak boleh diubah menjadi ID numerik.
@@ -17,6 +24,21 @@ def test_task_id_rejects_invalid(value):
 def test_task_id_accepts_number():
     # Spasi dihapus sebelum konversi dan ID dikembalikan sebagai integer.
     assert parse_task_id(" 42 ") == 42
+
+
+def test_recap_month_defaults_to_current_month_and_accepts_explicit_month():
+    current_date = date(2026, 12, 27)
+    assert parse_recap_month([], current_date) == "2026-12"
+    assert parse_recap_month(["2026-03"], current_date) == "2026-03"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["2026-13"], ["2026-02-01"], ["2027-01"], ["march"], ["2026-03", "extra"]],
+)
+def test_recap_month_rejects_invalid_or_future_month(args):
+    with pytest.raises(ValueError):
+        parse_recap_month(args, date(2026, 12, 27))
 
 
 def test_story_parser_reads_today_when_empty_and_parses_text():

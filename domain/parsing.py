@@ -61,6 +61,21 @@ def parse_task_id(text: str) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def parse_recap_month(args: list[str], today: date) -> str:
+    """Parse an optional YYYY-MM for a recap, defaulting to the current month."""
+    if not args:
+        return today.strftime("%Y-%m")
+    if len(args) != 1 or not re.fullmatch(r"\d{4}-\d{2}", args[0]):
+        raise ValueError("Gunakan /recap [YYYY-MM], contoh: /recap 2026-03.")
+    try:
+        requested = date.fromisoformat(f"{args[0]}-01")
+    except ValueError as exc:
+        raise ValueError("Bulan tidak valid. Gunakan format YYYY-MM.") from exc
+    if requested > today.replace(day=1):
+        raise ValueError("Rekap bulan mendatang belum tersedia.")
+    return requested.strftime("%Y-%m")
+
+
 def parse_story_command(args: list[str]) -> StoryCommand:
     """Parse /story arguments without Telegram or database dependencies."""
     text = " ".join(args).strip()

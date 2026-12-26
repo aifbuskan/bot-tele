@@ -1,8 +1,11 @@
 """Task use cases; database implementation details stay behind this service."""
 
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from config import TZ
 from database import (
     db_add_daily_note,
     db_add_task,
@@ -15,6 +18,7 @@ from database import (
     db_done_task,
     db_edit_daily_note,
     db_edit_task,
+    db_get_monthly_recap_data,
     db_get_task_stats,
     db_list_all_archive,
     db_list_archive,
@@ -70,6 +74,28 @@ class TaskService:
     def stats(self, user_id: int) -> dict[str, int]:
         """Return active and archived task counts for one user."""
         return db_get_task_stats(user_id, *self._path_args())
+
+    def monthly_recap_data(self, user_id: int, month: str, today: date) -> dict[str, Any]:
+        """Return monthly task and story context for one user in the configured timezone."""
+        first_day = date.fromisoformat(f"{month}-01")
+        if first_day.month == 12:
+            next_month = date(first_day.year + 1, 1, 1)
+        else:
+            next_month = date(first_day.year, first_day.month + 1, 1)
+        end_day = today + timedelta(days=1) if month == today.strftime("%Y-%m") else next_month
+        local_zone = ZoneInfo(TZ)
+        start_utc = datetime.combine(first_day, time.min, tzinfo=local_zone).astimezone(
+            timezone.utc
+        )
+        end_utc = datetime.combine(end_day, time.min, tzinfo=local_zone).astimezone(timezone.utc)
+        return db_get_monthly_recap_data(
+            user_id,
+            start_utc.strftime("%Y-%m-%d %H:%M:%S"),
+            end_utc.strftime("%Y-%m-%d %H:%M:%S"),
+            first_day.isoformat(),
+            end_day.isoformat(),
+            *self._path_args(),
+        )
 
     def add_daily_note(self, user_id: int, note_date: str, text: str) -> int:
         """Save a dated note for one user."""

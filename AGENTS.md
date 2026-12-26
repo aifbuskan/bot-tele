@@ -42,7 +42,7 @@ Bot Telegram yang mencatat to-do list per user, menyimpan ke SQLite, dan mengars
 - `app.py`: Flask app, webhook route, health check, dan serving build dashboard.
 - `api.py`: API dashboard, verifikasi signature Telegram, session, CSRF, dan data user.
 - `bot_handlers.py`: satu fungsi per command dan dispatcher wiring.
-- `ai_service.py`: integrasi Groq Chat Completions; hanya menerima prompt yang disampaikan eksplisit lewat `/ask`.
+- `ai_service.py`: integrasi Groq Chat Completions untuk `/ask` dan rekap bulanan yang diminta pengguna.
 - `database.py`: satu-satunya modul yang boleh mengimpor `sqlite3`.
 - `frontend/`: React/Vite dashboard; request API mengambil `user_id` dari session, bukan body/query browser.
 - `config.py`: environment variables dan konstanta.
@@ -140,6 +140,7 @@ Aturan:
 | `/story` | `[teks atau YYYY-MM-DD]`, `edit <id> <teks>`, `delete <id>` | Tambah, tampilkan, ubah, atau hapus story milik user |
 | `/archive` | `[tahun] [bulan]` | Tanpa argumen tampilkan semua arsip dikelompokkan per tahun dan bulan; filter tahun/bulan opsional |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
+| `/recap` | `[YYYY-MM]` | Buat rekap bulanan AI dari task dan story milik pengguna; tanpa argumen memakai bulan berjalan hingga hari ini |
 
 Aturan tambahan:
 - `/list` kosong: `Belum ada task. Tambah dengan /add <teks>`.
@@ -156,6 +157,7 @@ Aturan tambahan:
 - `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. `/archive 2026` memilih semua arsip tahun 2026. Format lama `YYYY-MM` tetap diterima.
 - `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
 - `/ask` mengirim prompt command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik user dari tabel aktif maupun arsip ke Groq; task selesai tidak boleh dipangkas berdasarkan jumlah atau panjang teks. Beri tahu user sebelum request dikirim.
+- `/recap [YYYY-MM]` memakai bulan berjalan hingga hari ini sebagai default; bulan historis dapat dipilih dengan format `YYYY-MM`, bulan mendatang/invalid ditolak. Rekap mencakup task yang dibuat pada bulan itu, task yang selesai pada bulan itu (termasuk yang dibuat lebih awal), serta seluruh story bulan tersebut milik user. Statistik dihitung akurat di database; teks konteks AI dibatasi 16.000 karakter dan data yang tidak muat ditandai ke model. Beri tahu pengguna bahwa statistik dan konteks task/story dikirim ke Groq sebelum request. Rekap menggunakan batas rate-limit AI yang sama dengan `/ask`.
 - Request Groq harus memakai timeout dan tidak boleh memblokir event loop handler.
 - Gunakan HTML escape untuk input user bila memakai mode HTML.
 - Pesan non-command: `Gunakan /help untuk melihat daftar command.`
@@ -312,6 +314,7 @@ Setiap handler publik:
 - Memberi balasan sukses yang spesifik.
 - Memberi balasan gagal yang ramah dan tidak mengungkap task milik user lain.
 - `/ask` wajib memberi tahu bahwa prompt, task pending bulan ini, dan seluruh task selesai (termasuk arsip) dikirim ke penyedia AI. Semua task hanya boleh diambil untuk `effective_user.id`, tidak boleh mencakup task user lain.
+- `/recap` wajib memberi tahu bahwa statistik serta konteks task/story bulan terpilih dikirim ke Groq. Semua data harus difilter untuk `effective_user.id`, konteks dibatasi, dan panggilan Groq dijalankan di thread dengan timeout.
 - API dashboard memakai `/api/stories`; endpoint `/api/notes` tetap tersedia sebagai alias kompatibilitas selama klien lama digunakan. Keduanya mengakses data `daily_notes` yang sama.
 
 Command tambahan wajib:

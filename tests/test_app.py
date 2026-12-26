@@ -131,5 +131,5 @@ def test_new_commands_are_registered(monkeypatch):
         if isinstance(handler, CommandHandler)
     }
 
-    assert {"edit", "stats", "story", "note", "pending"} <= commands
+    assert {"edit", "stats", "story", "note", "pending", "recap"} <= commands
     assert built_application.update_processor.max_concurrent_updates == 5

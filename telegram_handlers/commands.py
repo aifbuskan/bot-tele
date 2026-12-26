@@ -8,10 +8,15 @@ from datetime import date
 
 from telegram import Update
 
-from ai_service import GroqNotConfiguredError, GroqServiceError, ask_groq
+from ai_service import GroqNotConfiguredError, GroqServiceError, ask_groq, create_monthly_recap
 from config import ADD_RATE_LIMIT, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS
 from domain.formatting import ARCHIVE_MONTH_LABELS, ARCHIVE_MONTH_NAMES, format_task_date
-from domain.parsing import parse_archive_period, parse_story_command, parse_task_id
+from domain.parsing import (
+    parse_archive_period,
+    parse_recap_month,
+    parse_story_command,
+    parse_task_id,
+)
 from services.rate_limiter import InMemoryRateLimiter
 from services.story_service import StoryService
 from services.task_service import TaskService
@@ -39,7 +44,7 @@ class CommandHandlers:
             "Task: /add, /list, /pending, /done, /edit, /delete, /stats\n"
             "Story: /story <teks> — simpan momen hari ini\n"
             "Arsip: /archive [tahun] [bulan]\n"
-            "AI: /ask <pertanyaan>\n"
+            "AI: /ask <pertanyaan>, /recap [YYYY-MM]\n"
             "Ketik /help untuk panduan lengkap."
         )
 
@@ -63,7 +68,9 @@ class CommandHandlers:
             "/archive [tahun] [bulan] — lihat arsip, misalnya /archive 2025 Okt\n\n"
             "<b>AI</b>\n"
             "/ask &lt;pertanyaan&gt; — minta saran AI; prompt dan task terkait\n"
-            "dikirim ke penyedia AI\n\n"
+            "dikirim ke penyedia AI\n"
+            "/recap [YYYY-MM] — rekap bulanan AI dari task dan story; data dikirim\n"
+            "ke penyedia AI. Contoh: /recap 2026-03\n\n"
             "<b>Info</b>\n"
             "/start — mulai menggunakan bot\n"
             "/ping — periksa apakah bot merespons\n"
@@ -409,6 +416,78 @@ class CommandHandlers:
             )
             LOGGER.warning("groq_request_failed user_id=%s", user_id)
             await update.message.reply_text("AI sedang tidak tersedia. Coba lagi nanti.")
+            return
+        log_timing(
+            "ai_end",
+            (time.perf_counter() - ai_started) * 1000,
+            status="ok",
+        )
+        if len(answer) > 4000:
+            answer = answer[:3990].rstrip() + "..."
+        await update.message.reply_text(answer)
+
+    async def cmd_recap(self, update: Update, context) -> None:
+        """Create an AI recap from the user's tasks and stories for one month."""
+        today = self.stories.today()
+        try:
+            month = parse_recap_month(list(context.args), today)
+        except ValueError as exc:
+            await update.message.reply_text(str(exc))
+            return
+
+        user_id = update.effective_user.id
+        recap = self.tasks.monthly_recap_data(user_id, month, today)
+        stats = recap["stats"]
+        if not recap["tasks"] and not recap["stories"]:
+            await update.message.reply_text(
+                f"Belum ada data task atau story untuk {month}. "
+                "Tambahkan task atau story, lalu coba lagi dengan /recap YYYY-MM."
+            )
+            return
+
+        if not self.ask_limiter.allow(user_id, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS):
+            await update.message.reply_text(
+                f"Batas {ASK_RATE_LIMIT} permintaan AI per menit tercapai. Coba lagi nanti."
+            )
+            return
+
+        month_label = f"{ARCHIVE_MONTH_NAMES[int(month[-2:]) - 1]} {month[:4]}"
+        await update.message.reply_text(
+            f"Saya akan mengirim statistik dan data task/story bulan {month_label} ke Groq "
+            "untuk membuat rekap. Teks konteks dibatasi agar permintaan tetap ringkas; "
+            "statistik tetap dihitung dari seluruh data bulan tersebut."
+        )
+        ai_started = time.perf_counter()
+        log_timing(
+            "ai_start",
+            month=month,
+            task_count=len(recap["tasks"]),
+            story_count=len(recap["stories"]),
+        )
+        try:
+            answer = await asyncio.to_thread(
+                create_monthly_recap,
+                month,
+                stats,
+                recap["tasks"],
+                recap["stories"],
+            )
+        except GroqNotConfiguredError:
+            log_timing(
+                "ai_end",
+                (time.perf_counter() - ai_started) * 1000,
+                status="not_configured",
+            )
+            await update.message.reply_text("Fitur AI belum dikonfigurasi oleh admin.")
+            return
+        except GroqServiceError:
+            log_timing(
+                "ai_end",
+                (time.perf_counter() - ai_started) * 1000,
+                status="error",
+            )
+            LOGGER.warning("groq_recap_failed user_id=%s month=%s", user_id, month)
+            await update.message.reply_text("Rekap AI sedang tidak tersedia. Coba lagi nanti.")
             return
         log_timing(
             "ai_end",

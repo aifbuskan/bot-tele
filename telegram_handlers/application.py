@@ -50,6 +50,7 @@ def build_application() -> Application:
         "note": handlers.cmd_note,
         "archive": handlers.cmd_archive,
         "ask": handlers.cmd_ask,
+        "recap": handlers.cmd_recap,
         "ping": handlers.cmd_ping,
     }
     for command, callback in command_callbacks.items():

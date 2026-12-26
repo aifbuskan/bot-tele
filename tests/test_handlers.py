@@ -118,6 +118,74 @@ def test_pending_reports_empty_list():
     )
 
 
+def test_monthly_recap_discloses_ai_data_and_generates_current_month(monkeypatch):
+    recap_data = {
+        "tasks": [
+            {
+                "created_in_month": True,
+                "completed_in_month": False,
+                "status": "pending",
+                "created_at": "2026-12-10 09:00:00",
+                "done_at": None,
+                "task_text": "Belajar Python",
+            }
+        ],
+        "stories": [{"note_date": "2026-12-10", "note_text": "Hari yang baik"}],
+        "stats": {
+            "tasks_created": 1,
+            "tasks_pending": 1,
+            "tasks_created_and_done": 0,
+            "tasks_completed": 0,
+            "stories_count": 1,
+        },
+    }
+
+    class RecapTaskService(FakeTaskService):
+        def monthly_recap_data(self, user_id, month, today):
+            assert user_id == 42
+            assert month == "2026-12"
+            assert today == date(2026, 12, 3)
+            return recap_data
+
+    async def fake_to_thread(function, month, stats, tasks, stories):
+        assert function.__name__ == "create_monthly_recap"
+        assert month == "2026-12"
+        assert stats == recap_data["stats"]
+        assert tasks == recap_data["tasks"]
+        assert stories == recap_data["stories"]
+        return "Rekap Desember: kamu mulai belajar Python."
+
+    monkeypatch.setattr("telegram_handlers.commands.asyncio.to_thread", fake_to_thread)
+    handlers = CommandHandlers(RecapTaskService(), FakeStoryService())
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_recap(update, SimpleNamespace(args=[])))
+
+    replies = [call.args[0] for call in update.message.reply_text.await_args_list]
+    assert "ke Groq" in replies[0]
+    assert "Rekap Desember" in replies[1]
+
+
+def test_monthly_recap_reports_empty_month_before_ai_request(monkeypatch):
+    class EmptyRecapTaskService(FakeTaskService):
+        def monthly_recap_data(self, user_id, month, today):
+            return {"tasks": [], "stories": [], "stats": {}}
+
+    handlers = CommandHandlers(EmptyRecapTaskService(), FakeStoryService())
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_recap(update, SimpleNamespace(args=["2026-11"])))
+
+    update.message.reply_text.assert_awaited_once()
+    assert "Belum ada data task atau story" in update.message.reply_text.await_args.args[0]
+
+
 def test_archive_without_args_groups_all_years_and_months():
     service = FakeTaskService()
     service.all_archive = [
@@ -357,7 +425,7 @@ def test_story_empty_state_and_invalid_date_are_actionable():
     )
 
 
-def test_help_promotes_story_not_note():
+def test_help_promotes_story_and_recap_not_note():
     handlers = CommandHandlers(FakeTaskService(), FakeStoryService())
     update = SimpleNamespace(message=SimpleNamespace(reply_text=AsyncMock()))
 
@@ -366,6 +434,7 @@ def test_help_promotes_story_not_note():
     help_text = update.message.reply_text.await_args.args[0]
     assert "<b>Story</b>" in help_text
     assert "/story" in help_text
+    assert "/recap [YYYY-MM]" in help_text
     assert "/note" not in help_text
 
 

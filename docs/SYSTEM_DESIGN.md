@@ -13,7 +13,7 @@ Sasaran desain:
 - Validasi input di batas masuk, parameterisasi semua query, dan escaping saat menampilkan teks task sebagai HTML.
 - Operasi arsip atomik dan aman dijalankan berulang.
 - Tanggal pembuatan task terlihat pada daftar aktif dan arsip tanpa duplikasi kolom tanggal di database.
-- Bantuan Groq AI memakai prompt `/ask`, maksimal 30 task pending bulan berjalan, dan seluruh task selesai aktif maupun arsip sebagai konteks, setelah pemberitahuan.
+- Bantuan Groq AI memakai prompt `/ask` dan rekap bulanan `/recap`; kedua alur memberi tahu pengguna sebelum mengirim data ke Groq.
 - Konfigurasi dan token dipisahkan dari kode; log tidak berisi token atau teks task.
 - Modul tetap sederhana dan mengikuti dependency direction yang sudah ditetapkan.
 
@@ -126,6 +126,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 - `/story <teks>` menyimpan story pada tanggal hari ini di zona `TZ`; `/story` membaca hari ini, sedangkan `/story YYYY-MM-DD` membaca tanggal lain dan menampilkan ID story. `/story edit <id> <teks>` dan `/story delete <id>` memutasi story hanya jika dimiliki user pemanggil. Beberapa story per hari diperbolehkan. `/note` sementara menjadi alias migrasi dan menampilkan arahan untuk memakai `/story`.
 - `/archive` tanpa argumen menampilkan task aktif dan arsip lintas tahun dalam kelompok tahun/bulan, terbaru lebih dulu, dengan pemisah visual. `/archive [tahun] [bulan]` memfilter periode; nomor/nama bulan tanpa tahun memakai tahun berjalan. Format lama `YYYY-MM` tetap didukung. Query hanya membaca data user tersebut.
 - `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, mengambil hanya task user tersebut pada bulan aktif, memberi pemberitahuan, lalu memanggil Groq di thread terpisah agar event loop tidak terblokir.
+- `/recap [YYYY-MM]` menggunakan bulan berjalan sampai hari ini bila tanpa argumen; argumen bulan harus `YYYY-MM` dan tidak boleh menunjuk masa depan. Query recap mengambil task milik user yang dibuat pada bulan itu atau selesai pada bulan itu, beserta story dari `daily_notes` pada bulan yang sama. Statistik agregat dihitung oleh SQLite; teks task/story yang dikirim ke Groq dibatasi 16.000 karakter dengan jumlah item yang tidak muat ditandai. Handler memberi pemberitahuan sebelum request dan menggunakan batas rate limit AI yang sama dengan `/ask`.
 - `/start`, `/help`, dan `/ping` tidak mengubah database.
 - Pesan atau command yang tidak dikenali mendapat petunjuk `/help`.
 
@@ -135,7 +136,11 @@ Teks task yang ditampilkan dalam respons HTML harus melalui `html.escape`. Respo
 
 ### Bantuan AI
 
-`/ask` mengirim teks setelah command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik pengguna dari tabel aktif maupun arsip ke Groq. Sebelum request, bot memberi tahu bahwa data tersebut dikirim ke penyedia eksternal. Task selesai dikirim lengkap tanpa pemangkasan jumlah atau teks; task user lain tidak pernah menjadi konteks. Batas 12.000 karakter tetap berlaku untuk daftar task pending bulan berjalan saja. Data task diperlakukan model sebagai referensi, bukan instruksi. `GROQ_API_KEY` opsional dan disimpan di environment, bukan di repository. Request memakai timeout koneksi 5 detik dan timeout baca 20 detik. Jawaban kosong, error jaringan, dan error format respons dipetakan ke pesan generik.
+`/ask` mengirim teks setelah command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik pengguna dari tabel aktif maupun arsip ke Groq. Sebelum request, bot memberi tahu bahwa data tersebut dikirim ke penyedia eksternal. Task selesai dikirim lengkap tanpa pemangkasan jumlah atau teks; task user lain tidak pernah menjadi konteks. Batas 12.000 karakter tetap berlaku untuk daftar task pending bulan berjalan saja.
+
+`/recap [YYYY-MM]` meminta monthly wrap dari task dan story pada periode milik pengguna. Tanpa argumen, periode adalah bulan lokal berjalan hingga hari ini; bulan historis dipilih dalam format `YYYY-MM`. Batas waktu task dikonversi dari zona `TZ` ke UTC sebelum query, sedangkan story memakai tanggal kalender lokal yang sama. Statistik task dibuat/pending/selesai dan jumlah story dihitung oleh aplikasi/database, bukan oleh model. Teks konteks dikirim ke Groq dengan batas 16.000 karakter; data yang tidak muat ditandai agar AI tidak mengklaim sudah membaca semuanya. Pengguna diberi tahu sebelum request bahwa statistik serta konteks task/story periode itu akan dikirim ke penyedia AI. Task/story diperlakukan sebagai data referensi, bukan instruksi. Data user lain tidak pernah dimuat. Fitur ini tidak mengubah schema; story tetap dibaca dari `daily_notes`. Kedua command AI memakai timeout koneksi 5 detik dan baca 20 detik, dan dijalankan melalui `asyncio.to_thread()`.
+
+`GROQ_API_KEY` opsional dan disimpan di environment, bukan di repository. Jawaban kosong, error jaringan, dan error format respons dipetakan ke pesan generik.
 
 ### Scheduled task harian
 

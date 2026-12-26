@@ -17,7 +17,7 @@ Sasaran desain:
 - Konfigurasi dan token dipisahkan dari kode; log tidak berisi token atau teks task.
 - Modul tetap sederhana dan mengikuti dependency direction yang sudah ditetapkan.
 
-Di luar cakupan: multi-tenant SaaS, notifikasi, reminder, kalender, worker, queue, Redis, ORM, PostgreSQL, dan proses long-running.
+Di luar cakupan: multi-tenant SaaS, notifikasi, reminder, kalender, antrean persisten, worker terpisah, polling, Redis, ORM, dan PostgreSQL. Processor Telegram memakai satu thread event-loop selama proses WSGI; ini bukan worker terpisah dan tidak memulai polling.
 
 ## 2. Konteks Deployment
 
@@ -26,7 +26,8 @@ flowchart LR
     Telegram[Telegram Bot API]
     User[Pengguna Telegram]
     Web[Flask WSGI di PythonAnywhere]
-    Handler[bot_handlers.py]
+    Processor[Processor per proses]
+    Handler[telegram_handlers]
     AI[ai_service.py]
     Groq[Groq Chat Completions]
     DBLayer[database.py]
@@ -38,7 +39,8 @@ flowchart LR
     User --> Telegram
     Telegram --> Webhook
     Webhook --> Web
-    Web --> Handler
+    Web --> Processor
+    Processor --> Handler
     Handler --> DBLayer
     Handler --> AI
     AI --> Groq
@@ -48,7 +50,7 @@ flowchart LR
     Scheduler --> DBLayer
 ```
 
-Aplikasi web dan scheduled task memakai konfigurasi serta file SQLite yang sama. Scheduled task mengirim satu request ke `/healthz`, lalu meminta lapisan database mengarsipkan task bulan lama. Tidak ada koneksi database global atau koneksi langsung dari handler.
+Aplikasi web dan scheduled task memakai konfigurasi serta file SQLite yang sama. Scheduled task mengirim satu request ke `/healthz`, membuat backup SQLite konsisten, lalu meminta lapisan database mengarsipkan task bulan lama dan memangkas ledger retry. Tidak ada koneksi database global atau koneksi langsung dari handler.
 
 Dashboard React dibangun dengan Vite dan file `frontend/dist` disajikan oleh Flask. Login memakai Telegram Login Widget; backend memverifikasi HMAC Telegram, menyimpan identitas pada session cookie HttpOnly, dan mengharuskan CSRF token untuk mutasi. Semua query dashboard memakai ID Telegram dari session.
 
@@ -58,13 +60,15 @@ Dashboard React dibangun dengan Vite dan file `frontend/dist` disajikan oleh Fla
 |---|---|---|
 | `config.py` | Memuat `.env`, menormalisasi konfigurasi, menyiapkan logging | Menyimpan token di log atau hardcode rahasia |
 | `app.py` | Membuat Flask app, memvalidasi endpoint webhook, mengubah payload menjadi `Update`, memanggil dispatcher, menyediakan `/healthz` | Parsing argumen command, SQL, registrasi webhook saat startup |
+| `telegram_handlers/processor.py` | Menyimpan satu `Application` dan event loop per proses WSGI; menginisialisasi sekali dan menjadwalkan update | Polling, antrean persisten, atau menunggu handler selesai sebelum ACK |
 | `bot_handlers.py` | Parsing argumen, validasi input bisnis, membentuk respons, mendaftarkan command, rate-limit `/add` | Membuka koneksi SQLite atau menulis SQL |
+| `telemetry.py` | Mengirim event timing terstruktur berisi fase, durasi, dan metadata aman | Merekam payload, teks task/story, prompt/jawaban AI, token, atau API key |
 | `ai_service.py` | Mengirim prompt dan konteks task yang sudah disiapkan handler ke Groq, menerapkan timeout, memvalidasi respons | Mengakses database atau mengetahui objek Telegram |
 | `database.py` | Memiliki semua SQL dan pengelolaan koneksi SQLite per operasi | Mengimpor Flask atau Telegram |
 | `scripts/init_db.py` | Menjalankan inisialisasi skema idempoten | Menghapus atau mengubah skema lama secara destruktif |
 | `scripts/set_webhook.py` | Registrasi webhook manual dan menampilkan statusnya | Dipanggil otomatis saat startup Flask |
 | `scripts/delete_webhook.py` | Menghapus webhook manual | Mengubah database aplikasi |
-| `scripts/daily_job.py` | Keep-alive dan pemanggilan fungsi arsip | Menjalankan SQL sendiri atau loop berulang |
+| `scripts/daily_job.py` | Keep-alive, backup, arsip, dan pruning ledger melalui service/database | Menjalankan SQL sendiri atau loop berulang |
 | `tests/` | Menguji kontrak database, parser, handler, dan endpoint tanpa API Telegram nyata | Menggunakan database produksi atau mengirim request ke Telegram |
 
 Arah dependency aplikasi:
@@ -83,14 +87,14 @@ SQLite menyimpan tabel berikut sesuai skema pada `AGENTS.md`:
 - `tasks_archive`: salinan task dari bulan yang sudah lewat, termasuk `original_id`, tenggat, dan `archived_at`.
 - `processed_updates`: ledger `update_id` Telegram yang sudah membuat task, agar retry `/add` tetap idempoten setelah restart, penghapusan, atau pengarsipan task.
 - `task_id_period`: bulan lokal terakhir saat ID task aktif disusun ulang.
-- `daily_notes`: catatan harian pengguna, dengan tanggal lokal dan isi catatan.
+- `daily_notes`: penyimpanan kompatibel story harian pengguna; nama tabel lama tetap dipakai agar data tidak dipindahkan atau hilang.
 
 `id` adalah identitas task aktif dan dimulai dari 1 setiap bulan. Saat bulan lokal berubah, task lama dipindahkan ke arsip dan task aktif yang tersisa disusun ulang berdasarkan waktu pembuatan; SQLite sequence ikut diselaraskan. ID arsip menggunakan `original_id` dan boleh berulang antarbulan. Query `/done` dan `/delete` membatasi `id` serta `user_id` dalam statement yang sama.
 
 Semua koneksi dibuka per operasi, mengaktifkan foreign keys dan WAL, lalu ditutup. Statement memakai placeholder `?`. Perubahan data berjalan di transaksi; operasi arsip dan penomoran ulang berlangsung atomik.
 
 Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')`; `due_date` disimpan sebagai tanggal ISO opsional (`YYYY-MM-DD`). `/list` dan `/archive` menampilkan tanggal pembuatan serta tenggat jika tersedia. `processed_updates`, `task_id_period`, dan `daily_notes` dibuat additive oleh inisialisasi skema. Kolom `due_date` juga dimigrasikan secara additive pada tabel aktif dan arsip; task lama memiliki nilai `NULL`, dan proses arsip membawa tenggatnya.
-Catatan dibuat dalam tabel `daily_notes` melalui migrasi additive. Handler menentukan tanggal menggunakan zona `TZ`; query catatan selalu dibatasi dengan `user_id` dan tanggal.
+Story disimpan dalam tabel kompatibel `daily_notes`. Service menentukan tanggal menggunakan zona `TZ`; semua query story dibatasi dengan `user_id` dan tanggal. Story maksimal 3000 karakter dan semua baris lama di tabel tersebut ditampilkan melalui `/story`.
 
 ## 5. Alur Utama
 
@@ -100,8 +104,8 @@ Catatan dibuat dalam tabel `daily_notes` melalui migrasi additive. Handler menen
 2. Flask membandingkan token path dengan `BOT_TOKEN`. Token tidak dicatat ke log.
 3. Payload JSON diurai dengan aman dan dikonversi menjadi `telegram.Update`; payload invalid ditolak tanpa traceback ke pemanggil.
 4. Aplikasi mencatat `update_id`, jenis update, dan `user_id` bila tersedia. Isi pesan/task tidak dicatat.
-5. Dispatcher memanggil handler command yang cocok.
-6. Kegagalan pemrosesan dicatat pada server. Untuk kegagalan internal setelah payload diterima, endpoint memberi HTTP 200 agar retry Telegram tidak menciptakan loop retry tanpa batas.
+5. Update valid dijadwalkan ke processor per proses, lalu endpoint mengembalikan HTTP 200 tanpa menunggu handler atau Groq. Application PTB diinisialisasi satu kali per proses, bukan per request.
+6. Dispatcher menjalankan handler dengan batas concurrency `TELEGRAM_UPDATE_CONCURRENCY` (default 5). Kegagalan pemrosesan setelah ACK ditulis ke log dan tidak menghasilkan retry Telegram; karena itu log error harus dipantau.
 
 Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logger aplikasi, access log WSGI/proxy juga harus dikonfigurasi agar tidak menyimpan path token mentah.
 
@@ -119,11 +123,13 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 - `/edit <id> <teks>` memvalidasi ID dan panjang teks, lalu mengubah hanya task aktif milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.
 - `/stats` menghitung jumlah task aktif dan arsip per status untuk user pemanggil.
-- `/note <teks>` menyimpan catatan pada tanggal di zona `TZ`; `/note` membaca hari ini, sedangkan `/note YYYY-MM-DD` membaca tanggal lain dan menampilkan ID catatan. `/note edit <id> <teks>` dan `/note delete <id>` memutasi catatan hanya jika dimiliki user pemanggil. Beberapa catatan per hari diperbolehkan.
+- `/story <teks>` menyimpan story pada tanggal hari ini di zona `TZ`; `/story` membaca hari ini, sedangkan `/story YYYY-MM-DD` membaca tanggal lain dan menampilkan ID story. `/story edit <id> <teks>` dan `/story delete <id>` memutasi story hanya jika dimiliki user pemanggil. Beberapa story per hari diperbolehkan. `/note` sementara menjadi alias migrasi dan menampilkan arahan untuk memakai `/story`.
 - `/archive` tanpa argumen menampilkan task aktif dan arsip lintas tahun dalam kelompok tahun/bulan, terbaru lebih dulu, dengan pemisah visual. `/archive [tahun] [bulan]` memfilter periode; nomor/nama bulan tanpa tahun memakai tahun berjalan. Format lama `YYYY-MM` tetap didukung. Query hanya membaca data user tersebut.
 - `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, mengambil hanya task user tersebut pada bulan aktif, memberi pemberitahuan, lalu memanggil Groq di thread terpisah agar event loop tidak terblokir.
 - `/start`, `/help`, dan `/ping` tidak mengubah database.
 - Pesan atau command yang tidak dikenali mendapat petunjuk `/help`.
+
+API dashboard menyediakan `/api/stories` sebagai nama endpoint utama dan mempertahankan `/api/notes` sebagai alias kompatibilitas. Keduanya mengakses data yang sama dan mengambil `user_id` hanya dari session Telegram terverifikasi. Respons list/create menyediakan properti `stories` dan `notes`. Endpoint lama hanya akan dipertimbangkan untuk dihapus dalam rilis breaking terpisah setelah klien lama bermigrasi dan ada pengumuman; belum ada tanggal penghapusan. Dashboard dan bot menggunakan `TZ` yang sama untuk menentukan hari ini.
 
 Teks task yang ditampilkan dalam respons HTML harus melalui `html.escape`. Respons `/ask` dikirim sebagai teks biasa. Respons error hanya menjelaskan input atau status yang relevan; tidak ada exception, SQL, atau traceback yang dikirim ke Telegram.
 
@@ -134,28 +140,43 @@ Teks task yang ditampilkan dalam respons HTML harus melalui `html.escape`. Respo
 ### Scheduled task harian
 
 1. Jika `BASE_URL` tersedia, script meminta `GET <BASE_URL>/healthz` dengan timeout 20 detik dan mencatat status atau kegagalan jaringan.
-2. Apapun hasil keep-alive, script memanggil `db_archive_old_tasks()`.
-3. Database menyalin task dari bulan sebelumnya ke `tasks_archive`; saat periode berganti, ID task aktif disusun ulang dari 1 dalam transaksi yang sama.
-4. Script mencatat jumlah baris yang dipindahkan. Proses tidak berjalan sebagai service dan tidak mengulang request tanpa batas.
+2. Script membuat `data/todo.db.backup` melalui SQLite backup API sebelum mengubah database. Backup diganti secara atomik sekali sehari dan hanya snapshot terbaru dipertahankan untuk membatasi penggunaan disk.
+3. Apapun hasil keep-alive, database mengarsipkan task bulan lama; saat periode berganti, ID task aktif disusun ulang dari 1 dalam transaksi yang sama.
+4. Script memangkas `processed_updates` lebih tua dari 90 hari dan mencatat ukuran backup serta jumlah row yang diarsipkan/dihapus. Proses tidak berjalan sebagai service dan tidak mengulang request tanpa batas.
 
 `/healthz` harus tetap ringan: tidak mengakses Telegram, tidak menjalankan query database, dan menjawab `200 ok`.
 
 ## 6. Konfigurasi dan Rahasia
 
-Konfigurasi berasal dari `.env` atau environment server: `BOT_TOKEN`, `BASE_URL`, `DB_PATH`, `LOG_LEVEL`, `TZ`, `GROQ_API_KEY`, dan `GROQ_MODEL`. Groq opsional; model default `openai/gpt-oss-20b`, yang tercantum dalam Free Plan Groq saat dokumen ini diperbarui. Kuota dapat berubah dan tunduk pada rate limit akun. `.env` wajib diabaikan Git; `.env.example` hanya berisi placeholder. Path relatif `DB_PATH` ditafsirkan dari root repo. Direktori database harus dapat ditulis oleh proses WSGI dan scheduled task.
+Konfigurasi berasal dari `.env` atau environment server: `BOT_TOKEN`, `BASE_URL`, `DB_PATH`, `LOG_LEVEL`, `TZ`, `GROQ_API_KEY`, `GROQ_MODEL`, `ADD_RATE_LIMIT`, `ASK_RATE_LIMIT`, `RATE_LIMIT_WINDOW_SECONDS`, dan `TELEGRAM_UPDATE_CONCURRENCY`. Rate limit default 10 `/add` dan 5 `/ask` per 60 detik per proses; concurrency webhook default 5. Groq opsional; model default `openai/gpt-oss-20b`, yang tercantum dalam Free Plan Groq saat dokumen ini diperbarui. Kuota dapat berubah dan tunduk pada rate limit akun. `.env` wajib diabaikan Git; `.env.example` hanya berisi placeholder. Path relatif `DB_PATH` ditafsirkan dari root repo. Direktori database harus dapat ditulis oleh proses WSGI dan scheduled task.
 
 Webhook production dan `BASE_URL` harus HTTPS. Pendaftaran dan penghapusan webhook adalah operasi manual melalui script. Jangan mencetak konfigurasi lengkap atau token untuk keperluan debugging.
 
 ## 7. Reliability dan Trade-off
 
 - **SQLite concurrency:** WAL membantu pembaca dan penulis berjalan berdampingan, tetapi SQLite tetap memiliki satu penulis pada satu waktu. Transaksi harus singkat; jangan melakukan request jaringan saat transaksi terbuka.
+- **Koneksi SQLite:** sesuai kontrak proyek, setiap operasi membuka dan menutup koneksi sendiri. Koneksi memakai `busy_timeout=5000`, `synchronous=NORMAL`, foreign keys; WAL disetel saat inisialisasi. Durasi operasi DB dicatat per konteks update.
 - **Retry Telegram:** cache webhook in-memory menolak retry berulang pada proses yang sama. Ledger SQLite `processed_updates` memberi deduplikasi `/add` lintas restart dan worker; insert ledger dan task atomik, dan ledger tetap ada jika task dihapus atau diarsipkan.
 - **Batas deduplikasi:** hanya update Telegram dengan `update_id` yang sama dianggap retry. Pengguna yang mengirim command `/add` lagi membuat update ID baru dan task baru. Ledger bertambah satu baris per update `/add` yang berhasil dan tidak dihapus bersama task.
 - **ID bulanan:** `task_id_period` memastikan ID disusun ulang hanya sekali per bulan, termasuk saat bulan sebelumnya tidak memiliki task. Migrasi deployment menyimpan semua task: yang lampau dipindahkan ke arsip, yang aktif diberi ID baru mulai dari 1; pengguna perlu melihat `/list` lagi karena ID lama dapat berubah.
 - **Rate limit:** batas `/add` bersifat in-memory per proses dan reset saat restart. Ini sesuai batasan proyek, tetapi bukan pembatas terdistribusi antar-worker.
+- **Konkurensi handler:** batas update default 5 dikendalikan `TELEGRAM_UPDATE_CONCURRENCY`. Counter pending, deduplikasi webhook, dan rate limiter bersifat per proses; jumlah worker WSGI harus diperiksa pada konfigurasi hosting karena tidak bisa disimpulkan dari satu proses.
+- **ACK lebih awal:** Telegram menerima 200 sebelum handler tuntas untuk mencegah retry karena command lambat. Jika proses WSGI mati setelah ACK, update yang belum selesai tidak dijamin diputar ulang; pantau log dispatch dan status.
 - **Kegagalan webhook:** kesalahan internal dicatat dan request valid tetap dibalas HTTP 200 sesuai kontrak. Ini menghindari retry berulang, tetapi update yang gagal tidak otomatis diproses kembali; pantau log server.
 - **Arsip:** insert dan delete harus atomik serta mengikuti predicate bulan pada `AGENTS.md`, sehingga pemanggilan berulang tidak menggandakan arsip setelah penghapusan berhasil.
 - **Zona waktu:** samakan ekspektasi zona waktu scheduled task, SQLite `localtime`, dan `TZ` deployment. Uji batas pergantian bulan sebelum deployment.
+
+### Diagnosis latensi
+
+`telemetry.py` mengirim log key-value berisi fase `webhook_received`, `update_parsed`, `handler_start`, `db_start`, `db_connection_opened`/`db_connection_closed`, `db_end`, `ai_start`/`ai_end`, `response_sent`, antrean dispatch, dan durasi total command. `response_sent` ditulis setelah handler selesai menunggu balasan Telegram yang digunakannya; durasinya dapat mencakup request Telegram outbound, bukan pengukuran jaringan terpisah. `update_id`, `user_id`, command, status, dan durasi boleh dicatat; payload, teks task/story, prompt, jawaban AI, token, dan API key tidak boleh masuk log.
+
+Setelah deploy, gunakan log aplikasi untuk memisahkan waktu parsing/queue/handler/DB/AI, serta access log WSGI untuk durasi `POST /webhook/...` (pastikan access log tidak menyimpan token path). `scripts/set_webhook.py` menampilkan `pending_update_count`, `max_connections`, dan `allowed_updates` tanpa mencetak URL webhook. Script menetapkan `allowed_updates=["message"]` dan `max_connections=5`; opsional `--drop-pending-updates` akan menghapus update Telegram yang menunggu saat registrasi ulang. Pastikan webhook aktif melalui script dan tidak ada proses `run_polling()` lain yang hidup.
+
+Jalankan `python scripts/diagnose_latency.py` untuk benchmark sintetis query `/list`, `/pending`, `/archive`, `/stats`, metadata ukuran DB/WAL, serta jumlah row ledger pada database yang dikonfigurasi. Benchmark ini bukan pengganti pengukuran request production dan tidak mengirim request ke Telegram/Groq. Catat worker WSGI yang dikonfigurasi di PythonAnywhere secara terpisah. Keep-alive harian menjaga `/healthz` tetap ringan, tetapi tidak membuktikan atau menjamin tidak adanya cold start di antara request pada Free Tier.
+
+Tidak ada baseline production sebelum perubahan yang terekam di repository, dan belum ada log deployment pascaperubahan. Karena itu angka sebelum/sesudah production tidak dapat diklaim; kumpulkan distribusi durasi per command, webhook, dan error dari log deployment dalam kondisi sebanding. Sensasi lambat juga dapat berasal dari aplikasi Telegram, jaringan, atau perangkat pengguna, bukan hanya bot.
+
+Untuk rollback processor, redeploy versi kode sebelumnya lalu reload WSGI; jangan hapus `processed_updates` atau file database. Backup harian terakhir tetap tersedia sebagai `data/todo.db.backup`. Untuk kembali ke dispatch lama setelah ACK sinkron, gunakan versi deployment sebelumnya dan uji webhook serta `/healthz`.
 
 ## 8. Keamanan dan Privasi
 
@@ -179,6 +200,7 @@ Gunakan format log `%(asctime)s %(levelname)s %(name)s %(message)s`. Event penti
 - penambahan task dengan ID, bukan teks;
 - hasil keep-alive dan HTTP status;
 - jumlah task yang diarsipkan;
+- fase timing webhook/handler/database/AI, durasi total command, durasi backup, ukuran DB/WAL, jumlah processed updates, dan pending count per proses;
 - exception internal sebagai informasi log server yang aman, bukan balasan Telegram.
 
 Jangan menambahkan log task_text untuk mempermudah debugging.
@@ -203,4 +225,6 @@ Kriteria sebelum perubahan dirilis:
 
 Urutan deployment: buat virtualenv, install dependency, siapkan `.env`, jalankan `scripts/init_db.py`, konfigurasi WSGI sebagai `app.application`, reload web app, verifikasi `/healthz`, daftarkan webhook melalui `scripts/set_webhook.py`, lalu aktifkan satu scheduled task harian pukul `00:05` server time.
 
-Rollback penerimaan update dilakukan dengan `scripts/delete_webhook.py`. Jangan menghapus file database sebagai langkah rollback. Jika ada perubahan skema di masa depan, buat migrasi terpisah, dokumentasikan kompatibilitas dan rollback, serta pertahankan data yang sudah ada.
+Migrasi kompatibilitas story dijalankan manual dengan `python scripts/migrate_story_storage.py`. Script membuat backup SQLite melalui SQLite backup API sebelum menjalankan inisialisasi skema idempoten. Tidak ada perubahan skema atau pemindahan isi `daily_notes`; tabel tersebut tetap dipertahankan sebagai penyimpanan story.
+
+Rollback kode dilakukan dengan redeploy versi sebelumnya; endpoint lama `/api/notes` dan tabel `daily_notes` tetap tersedia. Jangan hapus file database atau tabel tersebut sebagai langkah rollback. Jika backup perlu dipulihkan karena kerusakan data, hentikan web app dan scheduled task, pulihkan file `.bak` yang dibuat sebelum migrasi, lalu hidupkan kembali layanan.

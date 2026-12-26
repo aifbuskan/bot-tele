@@ -4,17 +4,18 @@ import asyncio
 import html
 import logging
 import time
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from datetime import date
 
 from telegram import Update
 
 from ai_service import GroqNotConfiguredError, GroqServiceError, ask_groq
-from config import TZ
+from config import ADD_RATE_LIMIT, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS
 from domain.formatting import ARCHIVE_MONTH_LABELS, ARCHIVE_MONTH_NAMES, format_task_date
-from domain.parsing import parse_archive_period, parse_task_id
+from domain.parsing import parse_archive_period, parse_story_command, parse_task_id
 from services.rate_limiter import InMemoryRateLimiter
+from services.story_service import StoryService
 from services.task_service import TaskService
+from telemetry import log_timing
 
 LOGGER = logging.getLogger(__name__)
 
@@ -22,53 +23,61 @@ LOGGER = logging.getLogger(__name__)
 class CommandHandlers:
     """Own Telegram command behavior and delegate data work to services."""
 
-    def __init__(self, task_service: TaskService | None = None) -> None:
+    def __init__(
+        self,
+        task_service: TaskService | None = None,
+        story_service: StoryService | None = None,
+    ) -> None:
         self.tasks = task_service or TaskService()
+        self.stories = story_service or StoryService()
         self.add_limiter = InMemoryRateLimiter()
         self.ask_limiter = InMemoryRateLimiter()
 
     async def cmd_start(self, update: Update, context) -> None:
         await update.message.reply_text(
-            "Halo! Saya bot to-do list.\n\n"
-            "/add <teks>[, <teks>, ...] [--due YYYY-MM-DD] — tambah task, opsional tenggat\n"
-            "/list — lihat semua task aktif\n"
-            "/pending — lihat task yang belum selesai\n"
-            "/done <id> — tandai task selesai\n"
-            "/edit <id> <teks> — ubah task\n"
-            "/delete <id> — hapus task\n"
-            "/stats — ringkasan task\n"
-            "/note <teks> — simpan; /note edit atau delete — kelola catatan\n"
-            "/archive [tahun] [bulan] — lihat arsip semua tahun\n"
-            "/ask <pertanyaan> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
-            "/help — tampilkan bantuan"
+            "Halo! Saya siap membantu mengatur task dan menyimpan story harianmu.\n\n"
+            "Task: /add, /list, /pending, /done, /edit, /delete, /stats\n"
+            "Story: /story <teks> — simpan momen hari ini\n"
+            "Arsip: /archive [tahun] [bulan]\n"
+            "AI: /ask <pertanyaan>\n"
+            "Ketik /help untuk panduan lengkap."
         )
 
     async def cmd_help(self, update: Update, context) -> None:
         await update.message.reply_text(
-            "Perintah yang tersedia:\n"
-            "<b>/add &lt;teks&gt;[, &lt;teks&gt;, ...] [--due YYYY-MM-DD]</b> — tambah hingga "
-            "10 task dengan tenggat opsional yang sama; maks. 500 karakter per task\n"
-            "<b>/list</b> — tampilkan semua task aktif\n"
-            "<b>/pending</b> — tampilkan hanya task aktif yang belum selesai\n"
-            "<b>/done &lt;id&gt;</b> — tandai task selesai\n"
-            "<b>/edit &lt;id&gt; &lt;teks&gt;</b> — ubah task aktif (maks. 500 karakter)\n"
-            "<b>/delete &lt;id&gt;</b> — hapus task\n"
-            "<b>/stats</b> — ringkasan task aktif dan arsip\n"
-            "<b>/note &lt;teks&gt;</b> — simpan catatan hari ini; /note untuk melihat, "
-            "/note YYYY-MM-DD untuk tanggal tertentu; /note edit &lt;id&gt; &lt;teks&gt; "
-            "atau /note delete &lt;id&gt; untuk mengubah/menghapus\n"
-            "<b>/archive [tahun] [bulan]</b> — tanpa argumen tampilkan semua tahun "
-            "per bulan; bulan bisa angka/nama, tahun opsional\n"
-            "<b>/ask &lt;pertanyaan&gt;</b> — tanya Groq AI; prompt dikirim ke penyedia AI\n"
-            "<b>/help</b> — tampilkan bantuan ini",
+            "<b>Task</b>\n"
+            "/add &lt;task&gt;[, &lt;task&gt;] [--due YYYY-MM-DD] — tambah hingga 10 task; "
+            "maksimal 500 karakter per task\n"
+            "/list — lihat semua task aktif\n"
+            "/pending — lihat task yang belum selesai\n"
+            "/done &lt;id&gt; — tandai task selesai\n"
+            "/edit &lt;id&gt; &lt;teks&gt; — ubah task\n"
+            "/delete &lt;id&gt; — hapus task\n"
+            "/stats — lihat ringkasan task\n\n"
+            "<b>Story</b>\n"
+            "/story &lt;teks&gt; — simpan story hari ini (maks. 3000 karakter)\n"
+            "/story — lihat story hari ini; /story YYYY-MM-DD — lihat tanggal lain\n"
+            "/story edit &lt;id&gt; &lt;teks&gt; — ubah story\n"
+            "/story delete &lt;id&gt; — hapus story\n\n"
+            "<b>Arsip</b>\n"
+            "/archive [tahun] [bulan] — lihat arsip, misalnya /archive 2025 Okt\n\n"
+            "<b>AI</b>\n"
+            "/ask &lt;pertanyaan&gt; — minta saran AI; prompt dan task terkait\n"
+            "dikirim ke penyedia AI\n\n"
+            "<b>Info</b>\n"
+            "/start — mulai menggunakan bot\n"
+            "/ping — periksa apakah bot merespons\n"
+            "/help — tampilkan panduan ini",
             parse_mode="HTML",
         )
 
     async def cmd_add(self, update: Update, context) -> None:
         args = list(context.args)
         user_id = update.effective_user.id
-        if not self.add_limiter.allow(user_id, 10):
-            await update.message.reply_text("Terlalu banyak /add. Coba lagi setelah 60 detik.")
+        if not self.add_limiter.allow(user_id, ADD_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS):
+            await update.message.reply_text(
+                "Batas 10 penambahan per menit tercapai. Coba lagi dalam 60 detik."
+            )
             return
         due_date = None
         if "--due" in args:
@@ -82,10 +91,14 @@ class CommandHandlers:
             try:
                 due_date = date.fromisoformat(due_text).isoformat()
             except ValueError:
-                await update.message.reply_text("Tenggat harus memakai format YYYY-MM-DD.")
+                await update.message.reply_text(
+                    "Tanggal tenggat tidak valid. Gunakan format YYYY-MM-DD."
+                )
                 return
             if due_date != due_text:
-                await update.message.reply_text("Tenggat harus memakai format YYYY-MM-DD.")
+                await update.message.reply_text(
+                    "Tanggal tenggat tidak valid. Gunakan format YYYY-MM-DD."
+                )
                 return
             args = args[:due_index]
         text = " ".join(args).strip()
@@ -143,7 +156,9 @@ class CommandHandlers:
         user_id = update.effective_user.id
         tasks = self.tasks.list_pending(user_id)
         if not tasks:
-            await update.message.reply_text("Tidak ada task pending. Semua task sudah selesai!")
+            await update.message.reply_text(
+                "Belum ada task yang perlu diselesaikan. Tambahkan dengan /add <teks>."
+            )
             return
         lines = ["⬜ <b>TASK PENDING</b>", "━━━━━━━━━━━━━━━━"]
         for task in tasks:
@@ -158,10 +173,10 @@ class CommandHandlers:
         user_id = update.effective_user.id
         task_id = parse_task_id(" ".join(context.args))
         if task_id is None:
-            await update.message.reply_text("ID task harus berupa angka. Contoh: /done 3")
+            await update.message.reply_text("ID harus berupa angka. Contoh: /done 3.")
             return
         if not self.tasks.mark_done(user_id, task_id):
-            await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
+            await update.message.reply_text("Task tidak ditemukan atau bukan milikmu.")
             return
         await update.message.reply_text(
             f"✅ Task <b>#{task_id}</b> ditandai selesai.", parse_mode="HTML"
@@ -175,7 +190,7 @@ class CommandHandlers:
             return
         task_id = parse_task_id(args[0])
         if task_id is None:
-            await update.message.reply_text("ID task harus berupa angka. Contoh: /edit 3 Belajar")
+            await update.message.reply_text("ID harus berupa angka. Contoh: /edit 3 Belajar.")
             return
         text = " ".join(args[1:]).strip()
         if not text:
@@ -186,7 +201,7 @@ class CommandHandlers:
             return
         user_id = update.effective_user.id
         if not self.tasks.edit(user_id, task_id, text):
-            await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
+            await update.message.reply_text("Task tidak ditemukan atau bukan milikmu.")
             return
         await update.message.reply_text(
             f"✏️ Task <b>#{task_id}</b> berhasil diperbarui.", parse_mode="HTML"
@@ -196,11 +211,11 @@ class CommandHandlers:
         user_id = update.effective_user.id
         task_id = parse_task_id(" ".join(context.args))
         if task_id is None:
-            await update.message.reply_text("ID task harus berupa angka. Contoh: /delete 3")
+            await update.message.reply_text("ID harus berupa angka. Contoh: /delete 3.")
             return
         if not self.tasks.delete(user_id, task_id):
             LOGGER.warning("task_delete_missed user_id=%s task_id=%s", user_id, task_id)
-            await update.message.reply_text("Task tidak ditemukan atau bukan milik kamu.")
+            await update.message.reply_text("Task tidak ditemukan atau bukan milikmu.")
             return
         await update.message.reply_text(
             f"🗑️ Task <b>#{task_id}</b> berhasil dihapus.", parse_mode="HTML"
@@ -219,12 +234,12 @@ class CommandHandlers:
         await update.message.reply_text(
             "📊 <b>RINGKASAN TASK</b>\n"
             "━━━━━━━━━━━━━━━━\n"
-            "<b>AKTIF</b>\n"
-            f"⬜ Tertunda  <b>{stats['active_pending']}</b>\n"
+            "<b>TASK AKTIF</b>\n"
+            f"⬜ Belum selesai  <b>{stats['active_pending']}</b>\n"
             f"✅ Selesai   <b>{stats['active_done']}</b>\n"
             f"Jumlah      <b>{active_total}</b>\n\n"
-            "<b>ARSIP</b>\n"
-            f"⬜ Tertunda  <b>{stats['archive_pending']}</b>\n"
+            "<b>TASK DIARSIPKAN</b>\n"
+            f"⬜ Belum selesai  <b>{stats['archive_pending']}</b>\n"
             f"✅ Selesai   <b>{stats['archive_done']}</b>\n"
             f"Jumlah      <b>{archive_total}</b>\n\n"
             f"🎯 Progres selesai: <b>{progress}%</b>\n"
@@ -232,78 +247,60 @@ class CommandHandlers:
             parse_mode="HTML",
         )
 
-    async def cmd_note(self, update: Update, context) -> None:
-        """Simpan catatan harian atau tampilkan catatan berdasarkan tanggal."""
+    async def cmd_story(self, update: Update, context) -> None:
+        """Create, read, edit, or delete a user's dated stories."""
         user_id = update.effective_user.id
-        args = list(context.args)
-        action = args[0].lower() if args else ""
-        if action in {"edit", "delete"}:
-            if len(args) < 2:
+        try:
+            command = parse_story_command(list(context.args))
+            if command.action == "add":
+                story_date = self.stories.today()
+                story_id = self.stories.add(user_id, story_date, command.text)
                 await update.message.reply_text(
-                    "Gunakan: /note edit <id> <teks> atau /note delete <id>"
+                    f"✨ Story hari ini tersimpan (#{story_id}).",
                 )
                 return
-            note_id = parse_task_id(args[1])
-            if note_id is None:
-                await update.message.reply_text("ID catatan harus berupa angka.")
-                return
-            if action == "delete":
-                if len(args) != 2:
-                    await update.message.reply_text("Gunakan: /note delete <id>")
+            if command.action == "edit":
+                if command.story_id is None:
+                    raise ValueError("ID story harus berupa angka.")
+                if not self.stories.edit(user_id, command.story_id, command.text):
+                    await update.message.reply_text("ID tidak ditemukan atau bukan milikmu.")
                     return
-                if not self.tasks.delete_daily_note(user_id, note_id):
-                    await update.message.reply_text(
-                        "Catatan tidak ditemukan atau bukan milik kamu."
-                    )
+                await update.message.reply_text(f"✏️ Story #{command.story_id} berhasil diperbarui.")
+                return
+            if command.action == "delete":
+                if command.story_id is None:
+                    raise ValueError("ID story harus berupa angka.")
+                if not self.stories.delete(user_id, command.story_id):
+                    await update.message.reply_text("ID tidak ditemukan atau bukan milikmu.")
                     return
+                await update.message.reply_text(f"🗑️ Story #{command.story_id} dihapus.")
+                return
+
+            story_date = command.story_date or self.stories.today()
+            stories = self.stories.list(user_id, story_date)
+            if not stories:
+                date_label = (
+                    "hari ini"
+                    if command.action == "read_today"
+                    else story_date.strftime("%d-%m-%Y")
+                )
                 await update.message.reply_text(
-                    f"🗑️ Catatan <b>#{note_id}</b> dihapus.", parse_mode="HTML"
+                    f"Belum ada story untuk {date_label}. Tulis dengan /story <teks>."
                 )
                 return
+            title = f"📖 STORY · {story_date.strftime('%d-%m-%Y')}"
+            lines = [f"📖 #{story['id']} · {story['note_text']}" for story in reversed(stories)]
+            for message in _chunk_message_lines(title, lines):
+                await update.message.reply_text(message)
+        except ValueError as exc:
+            await update.message.reply_text(str(exc))
 
-            note_text = " ".join(args[2:]).strip()
-            if not note_text:
-                await update.message.reply_text("Gunakan: /note edit <id> <teks baru>")
-                return
-            if len(note_text) > 3000:
-                await update.message.reply_text("Catatan maksimal 3000 karakter.")
-                return
-            if not self.tasks.edit_daily_note(user_id, note_id, note_text):
-                await update.message.reply_text("Catatan tidak ditemukan atau bukan milik kamu.")
-                return
-            await update.message.reply_text(
-                f"✏️ Catatan <b>#{note_id}</b> diperbarui.", parse_mode="HTML"
-            )
-            return
-
-        text = " ".join(args).strip()
-        requested_date = _parse_note_date(text) if text else None
-        if not text or requested_date is not None:
-            note_date = requested_date or datetime.now(ZoneInfo(TZ)).date()
-            notes = self.tasks.list_daily_notes(user_id, note_date.isoformat())
-            if not notes:
-                await update.message.reply_text(
-                    f"Belum ada catatan untuk {note_date.strftime('%d-%m-%Y')}."
-                )
-                return
-            lines = [f"📝 <b>CATATAN HARIAN · {note_date.strftime('%d-%m-%Y')}</b>"]
-            for note in reversed(notes):
-                lines.append(f"📝 <b>#{note['id']}</b> · {html.escape(note['note_text'])}")
-            for message in _chunk_message_lines(lines[0], lines[1:]):
-                await update.message.reply_text(message, parse_mode="HTML")
-            return
-
-        if len(text) > 3000:
-            await update.message.reply_text("Catatan maksimal 3000 karakter.")
-            return
-        note_date = datetime.now(ZoneInfo(TZ)).date()
-        note_id = self.tasks.add_daily_note(user_id, note_date.isoformat(), text)
+    async def cmd_note(self, update: Update, context) -> None:
+        """Keep /note as a temporary compatibility alias for /story."""
         await update.message.reply_text(
-            "✨ <b>CATATAN TERSIMPAN</b>\n"
-            "━━━━━━━━━━━━━━━━\n"
-            f"🗓 {note_date.strftime('%d-%m-%Y')}  ·  ID <b>#{note_id}</b>",
-            parse_mode="HTML",
+            "Perintah /note telah diganti dengan /story. Mulai sekarang gunakan /story."
         )
+        await self.cmd_story(update, context)
 
     async def cmd_archive(self, update: Update, context) -> None:
         text = " ".join(context.args).strip()
@@ -372,8 +369,10 @@ class CommandHandlers:
             await update.message.reply_text("Pertanyaan AI maksimal 1000 karakter.")
             return
         user_id = update.effective_user.id
-        if not self.ask_limiter.allow(user_id, 5):
-            await update.message.reply_text("Batas /ask tercapai. Coba lagi setelah 60 detik.")
+        if not self.ask_limiter.allow(user_id, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS):
+            await update.message.reply_text(
+                "Batas 5 pertanyaan per menit tercapai. Coba lagi dalam 60 detik."
+            )
             return
         current_prefix = time.strftime("%Y-%m", time.localtime())
         tasks = [
@@ -386,21 +385,51 @@ class CommandHandlers:
             "Mengirim pertanyaan, task aktif bulan ini, dan seluruh task selesai termasuk arsip "
             "ke Groq untuk konteks."
         )
+        ai_started = time.perf_counter()
+        log_timing(
+            "ai_start",
+            pending_task_count=len(tasks),
+            completed_task_count=len(completed_tasks),
+        )
         try:
             answer = await asyncio.to_thread(ask_groq, prompt, tasks, completed_tasks)
         except GroqNotConfiguredError:
+            log_timing(
+                "ai_end",
+                (time.perf_counter() - ai_started) * 1000,
+                status="not_configured",
+            )
             await update.message.reply_text("Fitur AI belum dikonfigurasi oleh admin.")
             return
         except GroqServiceError:
+            log_timing(
+                "ai_end",
+                (time.perf_counter() - ai_started) * 1000,
+                status="error",
+            )
             LOGGER.warning("groq_request_failed user_id=%s", user_id)
             await update.message.reply_text("AI sedang tidak tersedia. Coba lagi nanti.")
             return
+        log_timing(
+            "ai_end",
+            (time.perf_counter() - ai_started) * 1000,
+            status="ok",
+        )
         if len(answer) > 4000:
             answer = answer[:3990].rstrip() + "..."
         await update.message.reply_text(answer)
 
     async def cmd_unknown(self, update: Update, context) -> None:
-        await update.message.reply_text("Gunakan /help untuk melihat daftar command.")
+        message = update.effective_message
+        if message and message.text and message.text.split(maxsplit=1)[0].split("@")[0] == "/note":
+            await update.message.reply_text(
+                "Perintah /note telah diganti dengan /story. Gunakan /story <teks>."
+            )
+            return
+        if message and message.text and message.text.startswith("/"):
+            await update.message.reply_text("Perintah tidak dikenali. Gunakan /help untuk panduan.")
+            return
+        await update.message.reply_text("Gunakan /help untuk melihat panduan perintah.")
 
     async def cmd_ping(self, update: Update, context) -> None:
         await update.message.reply_text("pong")
@@ -423,15 +452,6 @@ def _chunk_message_lines(title: str, lines: list[str], limit: int = 3800) -> lis
     if len(current) > 1 or not chunks:
         chunks.append("\n".join(current))
     return chunks
-
-
-def _parse_note_date(text: str) -> date | None:
-    """Parse an exact ISO date argument, otherwise treat it as note text."""
-    try:
-        parsed_date = date.fromisoformat(text)
-    except ValueError:
-        return None
-    return parsed_date if parsed_date.isoformat() == text else None
 
 
 def _format_due_date(due_date: str | None) -> str:

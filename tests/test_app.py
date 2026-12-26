@@ -40,26 +40,80 @@ def test_webhook_rejects_wrong_token(monkeypatch):
     assert response.status_code == 403
 
 
-def test_webhook_starts_worker_and_returns_immediately(monkeypatch):
+def test_webhook_schedules_update_without_waiting_for_processing(monkeypatch, caplog):
     fake_application = SimpleNamespace(bot=object())
     fake_update = SimpleNamespace(
         update_id=123,
         effective_user=SimpleNamespace(id=42),
     )
-    thread_start = Mock()
+    processor = SimpleNamespace(pending_count=1, submit=Mock())
 
     monkeypatch.setattr(app, "BOT_TOKEN", "secret")
     monkeypatch.setattr(app, "get_telegram_application", lambda: fake_application)
+    monkeypatch.setattr(app, "get_telegram_processor", lambda application: processor)
     monkeypatch.setattr(app.Update, "de_json", lambda payload, bot: fake_update)
-    monkeypatch.setattr(app.threading.Thread, "start", thread_start)
 
-    response = app.app.test_client().post(
-        "/webhook/secret",
-        json={"update_id": 123},
-    )
+    with caplog.at_level("INFO", logger="latency"):
+        response = app.app.test_client().post(
+            "/webhook/secret",
+            json={"update_id": 123},
+        )
 
     assert response.status_code == 200
-    thread_start.assert_called_once()
+    processor.submit.assert_called_once()
+    scheduled_update, completion_callback, command_name = processor.submit.call_args.args
+    assert scheduled_update is fake_update
+    assert command_name is None
+    completion_callback(None)
+    assert "event=webhook_received" in caplog.text
+    assert "event=update_parsed" in caplog.text
+    assert "event=webhook_accepted" in caplog.text
+
+
+def test_webhook_timing_logs_never_include_message_content(monkeypatch, caplog):
+    private_text = "private task and secret prompt"
+    fake_application = SimpleNamespace(bot=object())
+    fake_update = SimpleNamespace(
+        update_id=321,
+        effective_user=SimpleNamespace(id=42),
+        effective_message=SimpleNamespace(text=f"/ask {private_text}"),
+    )
+    processor = SimpleNamespace(pending_count=1, submit=Mock())
+    monkeypatch.setattr(app, "BOT_TOKEN", "secret")
+    monkeypatch.setattr(app, "get_telegram_application", lambda: fake_application)
+    monkeypatch.setattr(app, "get_telegram_processor", lambda application: processor)
+    monkeypatch.setattr(app.Update, "de_json", lambda payload, bot: fake_update)
+
+    with caplog.at_level("INFO", logger="latency"):
+        response = app.app.test_client().post(
+            "/webhook/secret",
+            json={"update_id": 321, "message": {"text": private_text}},
+        )
+
+    assert response.status_code == 200
+    assert private_text not in caplog.text
+    assert "secret" not in caplog.text
+
+
+def test_webhook_duplicate_update_is_acked_without_rescheduling(monkeypatch):
+    fake_application = SimpleNamespace(bot=object())
+    fake_update = SimpleNamespace(
+        update_id=124,
+        effective_user=SimpleNamespace(id=42),
+    )
+    processor = SimpleNamespace(pending_count=1, submit=Mock())
+
+    monkeypatch.setattr(app, "BOT_TOKEN", "secret")
+    monkeypatch.setattr(app, "get_telegram_application", lambda: fake_application)
+    monkeypatch.setattr(app, "get_telegram_processor", lambda application: processor)
+    monkeypatch.setattr(app.Update, "de_json", lambda payload, bot: fake_update)
+    app.update_deduplicator.mark_seen(124)
+
+    response = app.app.test_client().post("/webhook/secret", json={"update_id": 124})
+
+    assert response.status_code == 200
+    processor.submit.assert_not_called()
+    app.update_deduplicator.forget(124)
 
 
 def test_new_commands_are_registered(monkeypatch):
@@ -77,4 +131,5 @@ def test_new_commands_are_registered(monkeypatch):
         if isinstance(handler, CommandHandler)
     }
 
-    assert {"edit", "stats", "note", "pending"} <= commands
+    assert {"edit", "stats", "story", "note", "pending"} <= commands
+    assert built_application.update_processor.max_concurrent_updates == 5

@@ -2,6 +2,7 @@
 
 # sqlite3 dipakai test untuk menyisipkan data lama sebagai skenario arsip.
 import sqlite3
+import stat
 
 import pytest
 
@@ -13,11 +14,14 @@ from database import (
     db_add_task_once,
     db_add_tasks_once,
     db_archive_old_tasks,
+    db_backup_database,
+    db_connect,
     db_delete_daily_note,
     db_delete_task,
     db_done_task,
     db_edit_daily_note,
     db_edit_task,
+    db_get_operational_metrics,
     db_get_task_stats,
     db_init_database,
     db_list_all_archive,
@@ -28,6 +32,7 @@ from database import (
     db_list_pending_tasks,
     db_list_tasks,
     db_migrate_monthly_task_ids,
+    db_prune_processed_updates,
 )
 
 
@@ -50,6 +55,99 @@ def test_database_connections_are_closed(tmp_path, monkeypatch):
     for connection in connections:
         with pytest.raises(sqlite3.ProgrammingError):
             connection.execute("SELECT 1")
+
+
+def test_database_uses_wal_normal_sync_and_busy_timeout(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    with db_connect(db_path) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+
+
+def test_database_logs_connection_open_and_close_durations(tmp_path, caplog):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+
+    with caplog.at_level("INFO", logger="latency"):
+        db_list_tasks(10, db_path=db_path)
+
+    assert "event=db_start" in caplog.text
+    assert "event=db_connection_opened" in caplog.text
+    assert "event=db_connection_closed" in caplog.text
+    assert "event=db_end" in caplog.text
+    assert "duration_ms=" in caplog.text
+
+
+def test_performance_indexes_are_created_additively(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    db_init_database(db_path)
+
+    with db_connect(db_path) as conn:
+        indexes = {
+            row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+
+    assert {
+        "idx_tasks_user_status",
+        "idx_tasks_user_created",
+        "idx_tasks_user_due",
+        "idx_archive_user_archived",
+        "idx_archive_user_original",
+        "idx_daily_notes_user_date",
+        "idx_processed_updates_processed",
+    } <= indexes
+
+
+def test_processed_update_pruning_and_operational_metrics(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    with db_connect(db_path) as conn:
+        conn.executemany(
+            "INSERT INTO processed_updates (update_id, processed_at) VALUES (?, ?)",
+            [
+                (100, "2000-01-01 00:00:00"),
+                (101, "2099-01-01 00:00:00"),
+            ],
+        )
+    db_add_task(10, "Active task", db_path)
+
+    assert db_prune_processed_updates(90, db_path) == 1
+    metrics = db_get_operational_metrics(db_path)
+
+    assert metrics["database_bytes"] > 0
+    assert metrics["wal_bytes"] >= 0
+    assert metrics["processed_updates"] == 1
+    assert metrics["active_tasks"] == 1
+    assert metrics["archived_tasks"] == 0
+
+
+def test_database_backup_is_consistent_and_replaced(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    db_add_task(10, "Keep this task", db_path)
+
+    backup = db_backup_database(db_path)
+    backup_path = tmp_path / backup["file"]
+
+    assert backup_path.is_file()
+    assert backup["size_bytes"] == backup_path.stat().st_size
+    assert stat.S_IMODE(backup_path.stat().st_mode) == 0o600
+    with sqlite3.connect(backup_path) as conn:
+        assert conn.execute("SELECT task_text FROM tasks WHERE user_id = 10").fetchone()[0] == (
+            "Keep this task"
+        )
+
+    db_add_task(10, "Next daily snapshot", db_path)
+    second_backup = db_backup_database(db_path)
+
+    assert second_backup["file"] == backup["file"]
+    with sqlite3.connect(backup_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM tasks WHERE user_id = 10").fetchone()[0] == 2
+    assert not (tmp_path / "todo.db.backup.tmp").exists()
 
 
 def test_crud_and_user_isolation(tmp_path):

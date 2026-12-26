@@ -31,8 +31,13 @@ def main() -> int:
         except requests.RequestException as exc:
             LOGGER.warning("keep_alive_failed error=%r", exc)
     # Arsip dijalankan meski request keep-alive gagal atau BASE_URL kosong.
-    archived = TaskService().archive_old_tasks()
+    tasks = TaskService()
+    backup = tasks.backup_database()
+    LOGGER.info("database_backup file=%s size_bytes=%s", backup["file"], backup["size_bytes"])
+    archived = tasks.archive_old_tasks()
     LOGGER.info("tasks_archived=%s", archived)
+    pruned = tasks.prune_processed_updates()
+    LOGGER.info("processed_updates_pruned=%s", pruned)
     return 0
 
 

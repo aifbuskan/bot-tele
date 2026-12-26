@@ -16,13 +16,17 @@ class UpdateDeduplicator:
         """Return True for a new update, False for a retry."""
         now = time.monotonic()
         with self._lock:
-            expired = [
-                key for key, seen_at in self._seen.items() if now - seen_at >= self.ttl_seconds
-            ]
-            for key in expired:
-                del self._seen[key]
-            if update_id in self._seen:
+            for _ in range(64):
+                oldest_id = next(iter(self._seen), None)
+                if oldest_id is None or now - self._seen[oldest_id] < self.ttl_seconds:
+                    break
+                del self._seen[oldest_id]
+
+            seen_at = self._seen.get(update_id)
+            if seen_at is not None and now - seen_at < self.ttl_seconds:
                 return False
+            if seen_at is not None:
+                del self._seen[update_id]
             self._seen[update_id] = now
             return True
 

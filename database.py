@@ -1,13 +1,18 @@
 """Akses SQLite untuk task dan arsip."""
 
 # sqlite3 menjadi satu-satunya modul yang mengelola koneksi dan SQL proyek.
+import os
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Iterator
 
 # Lokasi database bawaan dibaca dari konfigurasi aplikasi.
 from config import DB_PATH
+from telemetry import log_timing
+
+SQLITE_BUSY_TIMEOUT_MS = 5000
 
 # SCHEMA adalah definisi idempoten untuk tabel task, arsip, dan index pencarian.
 SCHEMA = """
@@ -63,6 +68,7 @@ def db_init_database(db_path: Path | str = DB_PATH) -> None:
             db_migrate_task_id_period(conn)
             db_migrate_daily_notes(conn)
             db_migrate_task_due_dates(conn)
+            db_migrate_performance_indexes(conn)
 
 
 def db_migrate_processed_updates(conn: sqlite3.Connection) -> None:
@@ -106,6 +112,24 @@ def db_migrate_task_due_dates(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE {table_name} ADD COLUMN due_date TEXT")
 
 
+def db_migrate_performance_indexes(conn: sqlite3.Connection) -> None:
+    """Add query and retention indexes without modifying existing data."""
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_user_created ON tasks(user_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_user_due ON tasks(user_id, due_date)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_archive_user_archived "
+        "ON tasks_archive(user_id, archived_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_archive_user_original "
+        "ON tasks_archive(user_id, original_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_processed_updates_processed "
+        "ON processed_updates(processed_at)"
+    )
+
+
 @contextmanager
 def db_connect(db_path: Path | str = DB_PATH) -> Iterator[sqlite3.Connection]:
     """Buka koneksi SQLite dan pastikan transaksi serta koneksi ditutup."""
@@ -113,19 +137,39 @@ def db_connect(db_path: Path | str = DB_PATH) -> Iterator[sqlite3.Connection]:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Setiap operasi menggunakan koneksi baru, tidak ada koneksi global.
-    conn = sqlite3.connect(path)
+    started = perf_counter()
+    log_timing("db_start")
+    open_started = perf_counter()
+    try:
+        conn = sqlite3.connect(path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000)
+    except sqlite3.Error as exc:
+        log_timing(
+            "db_connection_open_failed",
+            (perf_counter() - open_started) * 1000,
+            error_type=type(exc).__name__,
+        )
+        raise
+    log_timing("db_connection_opened", (perf_counter() - open_started) * 1000)
     try:
         # Row hasil query dapat diubah menjadi dict melalui sqlite3.Row.
         conn.row_factory = sqlite3.Row
         # Aktifkan integritas foreign key pada koneksi ini.
         conn.execute("PRAGMA foreign_keys = ON")
-        # Aktifkan WAL untuk mengurangi konflik baca/tulis pada WSGI.
-        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+        conn.execute("PRAGMA synchronous = NORMAL")
         # Context koneksi commit saat sukses dan rollback bila terjadi exception.
         with conn:
             yield conn
     finally:
-        conn.close()
+        close_started = perf_counter()
+        try:
+            conn.close()
+        finally:
+            log_timing(
+                "db_connection_closed",
+                (perf_counter() - close_started) * 1000,
+            )
+            log_timing("db_end", (perf_counter() - started) * 1000)
 
 
 def db_add_task(
@@ -340,6 +384,73 @@ def db_get_task_stats(user_id: int, db_path: Path | str = DB_PATH) -> dict[str, 
         return {key: int(row[key]) for key in row.keys()}
 
 
+def db_prune_processed_updates(retention_days: int = 90, db_path: Path | str = DB_PATH) -> int:
+    """Remove old /add deduplication receipts after Telegram retry windows expire."""
+    if retention_days < 1:
+        raise ValueError("retention_days must be positive")
+    with db_connect(db_path) as conn:
+        cursor = conn.execute(
+            "DELETE FROM processed_updates WHERE processed_at < datetime('now', ?)",
+            (f"-{retention_days} days",),
+        )
+        return cursor.rowcount
+
+
+def db_backup_database(db_path: Path | str = DB_PATH) -> dict[str, int | str]:
+    """Create or replace one consistent, bounded-size SQLite recovery backup."""
+    source_path = Path(db_path)
+    if not source_path.is_file():
+        raise FileNotFoundError(f"Database tidak ditemukan: {source_path}")
+    backup_path = source_path.with_name(f"{source_path.name}.backup")
+    temporary_path = source_path.with_name(f"{source_path.name}.backup.tmp")
+    started = perf_counter()
+    try:
+        with (
+            closing(sqlite3.connect(source_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000)) as source,
+            closing(sqlite3.connect(temporary_path)) as backup,
+        ):
+            source.backup(backup)
+        os.chmod(temporary_path, 0o600)
+        os.replace(temporary_path, backup_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    size_bytes = backup_path.stat().st_size
+    log_timing(
+        "db_backup_complete",
+        (perf_counter() - started) * 1000,
+        backup_bytes=size_bytes,
+    )
+    return {"file": backup_path.name, "size_bytes": size_bytes}
+
+
+def db_get_operational_metrics(db_path: Path | str = DB_PATH) -> dict[str, int]:
+    """Return privacy-safe database sizes and operational row counts."""
+    path = Path(db_path)
+    wal_path = Path(f"{path}-wal")
+    if not path.exists():
+        return {
+            "database_bytes": 0,
+            "wal_bytes": 0,
+            "processed_updates": 0,
+            "active_tasks": 0,
+            "archived_tasks": 0,
+        }
+    with db_connect(path) as conn:
+        row = conn.execute(
+            "SELECT "
+            "(SELECT COUNT(*) FROM processed_updates) AS processed_updates, "
+            "(SELECT COUNT(*) FROM tasks) AS active_tasks, "
+            "(SELECT COUNT(*) FROM tasks_archive) AS archived_tasks"
+        ).fetchone()
+    return {
+        "database_bytes": path.stat().st_size,
+        "wal_bytes": wal_path.stat().st_size if wal_path.exists() else 0,
+        "processed_updates": int(row["processed_updates"]),
+        "active_tasks": int(row["active_tasks"]),
+        "archived_tasks": int(row["archived_tasks"]),
+    }
+
+
 def db_add_daily_note(
     user_id: int, note_date: str, note_text: str, db_path: Path | str = DB_PATH
 ) -> int:
@@ -385,6 +496,32 @@ def db_delete_daily_note(user_id: int, note_id: int, db_path: Path | str = DB_PA
             (note_id, user_id),
         )
         return cursor.rowcount > 0
+
+
+def db_add_story(
+    user_id: int, story_date: str, story_text: str, db_path: Path | str = DB_PATH
+) -> int:
+    """Simpan story di penyimpanan catatan yang kompatibel."""
+    return db_add_daily_note(user_id, story_date, story_text, db_path)
+
+
+def db_list_stories(
+    user_id: int, story_date: str, db_path: Path | str = DB_PATH
+) -> list[dict[str, Any]]:
+    """Ambil story milik user, termasuk catatan lama, pada tanggal tertentu."""
+    return db_list_daily_notes(user_id, story_date, db_path)
+
+
+def db_edit_story(
+    user_id: int, story_id: int, story_text: str, db_path: Path | str = DB_PATH
+) -> bool:
+    """Ubah story hanya jika story dimiliki user."""
+    return db_edit_daily_note(user_id, story_id, story_text, db_path)
+
+
+def db_delete_story(user_id: int, story_id: int, db_path: Path | str = DB_PATH) -> bool:
+    """Hapus story hanya jika story dimiliki user."""
+    return db_delete_daily_note(user_id, story_id, db_path)
 
 
 def db_delete_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> bool:

@@ -50,7 +50,11 @@ Bot Telegram yang mencatat to-do list per user, menyimpan ke SQLite, dan mengars
 - `scripts/set_webhook.py`: registrasi webhook manual.
 - `scripts/delete_webhook.py`: cleanup webhook manual.
 - `scripts/daily_job.py`: scheduled task gabungan.
+- `telemetry.py`: log timing terstruktur tanpa isi pesan atau data rahasia.
+- `telegram_handlers/processor.py`: satu lifecycle Telegram per proses WSGI dan dispatch update.
 - `scripts/migrate_monthly_task_ids.py`: migrasi satu kali ID task aktif untuk database deployment lama.
+- `scripts/migrate_story_storage.py`: backup dan inisialisasi kompatibilitas story tanpa mengubah isi `daily_notes`.
+- `services/story_service.py`: use case story dan tanggal lokal berdasarkan `TZ`.
 - `tests/test_database.py`: unit test database.
 - `tests/test_parsing.py`: unit test parsing dan handler.
 
@@ -133,7 +137,7 @@ Aturan:
 | `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
 | `/delete` | `<id>` | Hapus task milik user |
 | `/stats` | — | Ringkasan task aktif dan arsip |
-| `/note` | `[teks atau YYYY-MM-DD]`, `edit <id> <teks>`, `delete <id>` | Tambah, tampilkan, ubah, atau hapus catatan milik user |
+| `/story` | `[teks atau YYYY-MM-DD]`, `edit <id> <teks>`, `delete <id>` | Tambah, tampilkan, ubah, atau hapus story milik user |
 | `/archive` | `[tahun] [bulan]` | Tanpa argumen tampilkan semua arsip dikelompokkan per tahun dan bulan; filter tahun/bulan opsional |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
 
@@ -146,7 +150,7 @@ Aturan tambahan:
 - `/add task1, task2 --due 2026-12-10` memberi tenggat sama kepada semua task dalam satu command; format harus `YYYY-MM-DD`.
 - `/edit <id> <teks>` hanya mengubah task aktif milik user; teks maksimal 500 karakter.
 - `/stats` menghitung task pending/selesai yang aktif dan diarsipkan milik user.
-- `/note <teks>` menambahkan catatan bertanggal lokal; beberapa catatan per hari didukung. `/note` menampilkan catatan hari ini dan `/note YYYY-MM-DD` menampilkan tanggal tertentu dengan ID catatan. `/note edit <id> <teks>` mengubah catatan dan `/note delete <id>` menghapusnya; semua operasi membatasi `user_id`. Catatan maksimal 3000 karakter.
+- `/story <teks>` menyimpan story pada tanggal lokal hari ini berdasarkan `TZ`; beberapa story per hari didukung. `/story` menampilkan story hari ini dan `/story YYYY-MM-DD` menampilkan tanggal tertentu dengan ID story. `/story edit <id> <teks>` mengubah story dan `/story delete <id>` menghapusnya; semua operasi membatasi `user_id`. Teks story wajib berisi teks dan maksimal 3000 karakter. `/note` tersedia sementara sebagai alias yang mengarahkan pengguna ke `/story`.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
 - `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. `/archive 2026` memilih semua arsip tahun 2026. Format lama `YYYY-MM` tetap diterima.
@@ -162,7 +166,7 @@ Aturan tambahan:
 - `init_db.py`: inisialisasi DB idempoten.
 - `set_webhook.py`: registrasi webhook manual.
 - `delete_webhook.py`: hapus webhook manual.
-- `daily_job.py`: keep-alive dan arsip bulanan dalam satu scheduled task.
+- `daily_job.py`: keep-alive, backup konsisten yang ditimpa harian, arsip bulanan, dan pruning ledger.
 - `migrate_monthly_task_ids.py`: migrasi satu kali database deployment agar ID task aktif bulan ini dimulai dari 1.
 
 Arsipkan dengan pola:
@@ -180,6 +184,10 @@ LOG_LEVEL=INFO
 TZ=Asia/Jakarta
 GROQ_API_KEY=<groq-api-key>
 GROQ_MODEL=openai/gpt-oss-20b
+ADD_RATE_LIMIT=10
+ASK_RATE_LIMIT=5
+RATE_LIMIT_WINDOW_SECONDS=60
+TELEGRAM_UPDATE_CONCURRENCY=5
 ```
 
 Dilarang commit `.env`, log token/API key, atau hardcode rahasia. `GROQ_API_KEY` opsional untuk deployment tanpa fitur AI.
@@ -189,6 +197,7 @@ Dilarang commit `.env`, log token/API key, atau hardcode rahasia. `GROQ_API_KEY`
 - Gunakan `logging`, bukan `print()` di modul produksi.
 - Format: `%(asctime)s %(levelname)s %(name)s %(message)s`.
 - Log webhook berisi `user_id` dan jenis update, bukan isi task.
+- Log timing terstruktur berisi fase, durasi, command, status, dan metadata non-konten; jangan log token, teks pesan, prompt, atau jawaban AI.
 - Exception ditulis sebagai `repr` dan tidak dikirim sebagai stack trace ke user.
 
 ## 10. Testing
@@ -269,6 +278,11 @@ Larangan dependency:
 - Jangan panggil `setWebhook()` saat startup Flask.
 - Rate limit in-memory akan reset saat proses WSGI restart.
 - Direktori `data/` dan file SQLite/WAL/SHM wajib dapat ditulis oleh web app.
+- `telegram_handlers/processor.py` memakai satu `Application` dan event loop per proses WSGI; `initialize()` dijalankan satu kali per proses.
+- Update valid dijadwalkan untuk diproses setelah endpoint memberi HTTP 200. Ini mengurangi retry karena handler lambat; kegagalan setelah ACK harus terlihat pada log karena Telegram tidak diminta mengirim ulang.
+- Pemrosesan update concurrent dibatasi oleh `TELEGRAM_UPDATE_CONCURRENCY` (default 5), tanpa polling, antrean persisten, atau worker terpisah. Counter pending dan deduplikasi webhook bersifat per proses; deployment multi-worker tidak berbagi state in-memory.
+- Koneksi SQLite tetap singkat dan per operasi. Setiap koneksi menerapkan `busy_timeout=5000`, `synchronous=NORMAL`, dan foreign keys; WAL disetel saat inisialisasi. Jangan menahan transaksi saat meminta Groq.
+- Timing log mencakup fase webhook, dispatch/handler, akses database, Groq, balasan Telegram, dan durasi command. Log hanya boleh memuat durasi serta metadata seperti `update_id`, `user_id`, nama command, status, dan jumlah pending; dilarang memuat payload/teks.
 
 ## 17. Kontrak Webhook
 
@@ -280,6 +294,8 @@ Setiap POST harus:
 4. Melaporkan `user_id` dan jenis/update ID ke log.
 5. Menjalankan dispatcher dan merespons Telegram secepat mungkin.
 6. Menangkap exception tanpa bocor ke user.
+
+Sesudah payload valid dikonversi menjadi `Update`, endpoint mendaftarkan pemrosesan pada processor per proses lalu merespons HTTP 200 tanpa menunggu handler/Groq. `pending_update_count` dalam log adalah snapshot per proses, bukan jumlah antrean Telegram global. `/healthz` tetap tidak menyentuh DB, Telegram, maupun Groq.
 
 Endpoint `/healthz` wajib ringan dan tidak boleh memanggil Telegram, inisialisasi bot, atau SQL berat.
 
@@ -296,6 +312,7 @@ Setiap handler publik:
 - Memberi balasan sukses yang spesifik.
 - Memberi balasan gagal yang ramah dan tidak mengungkap task milik user lain.
 - `/ask` wajib memberi tahu bahwa prompt, task pending bulan ini, dan seluruh task selesai (termasuk arsip) dikirim ke penyedia AI. Semua task hanya boleh diambil untuk `effective_user.id`, tidak boleh mencakup task user lain.
+- API dashboard memakai `/api/stories`; endpoint `/api/notes` tetap tersedia sebagai alias kompatibilitas selama klien lama digunakan. Keduanya mengakses data `daily_notes` yang sama.
 
 Command tambahan wajib:
 
@@ -322,7 +339,8 @@ Perubahan skema:
 - Wajib melalui migrasi baru.
 - Pembuatan tabel `processed_updates` merupakan migrasi additive; `db_init_database()` harus mempertahankan semua tabel dan task lama.
 - `task_id_period` dibuat additive. Migrasi `migrate_monthly_task_ids.py` mengarsipkan task bulan lama dan menyusun ulang ID task aktif bulan ini mulai dari 1 tanpa menghapus teks/status task.
-- Tabel `daily_notes` dibuat additive oleh `db_init_database()` dan tidak mengubah data tabel lama.
+- Tabel `daily_notes` tetap dipertahankan sebagai penyimpanan kompatibel story; data lama dibaca melalui `/story`. Inisialisasi database tidak mengganti nama atau menghapus tabel tersebut.
+- Jalankan `scripts/migrate_story_storage.py` secara manual sebelum rollout untuk membuat backup SQLite sebelum inisialisasi additive. Rollback kode tidak memerlukan perubahan database.
 - Kolom `due_date` ditambahkan secara additive ke `tasks` dan `tasks_archive`; task lama bernilai `NULL`, sedangkan arsip mempertahankan tenggat.
 - Tidak boleh menghapus atau mengubah tabel lama melalui `scripts/init_db.py`.
 - Wajib diperbarui pada README dan dokumentasi rollback.

@@ -1,8 +1,8 @@
 """Entrypoint Flask untuk webhook Telegram."""
 
-import asyncio
 import logging
 import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -19,6 +19,8 @@ from config import (
 from database import db_init_database
 from services.update_deduplicator import UpdateDeduplicator
 from telegram_handlers.application import build_application
+from telegram_handlers.processor import TelegramUpdateProcessor, command_name_for_update
+from telemetry import log_timing
 
 LOGGER = logging.getLogger(__name__)
 app = Flask(__name__)
@@ -60,9 +62,9 @@ def dashboard_api_origins() -> set[str]:
 
 telegram_application = None
 application_lock = threading.Lock()
-processing_lock = threading.Lock()
+processor_lock = threading.Lock()
+telegram_processor: TelegramUpdateProcessor | None = None
 update_deduplicator = UpdateDeduplicator()
-application_initialized = False
 
 
 def get_telegram_application():
@@ -77,23 +79,14 @@ def get_telegram_application():
     return telegram_application
 
 
-def process_in_background(application, update: Update) -> None:
-    """Process one update serially without blocking the HTTP webhook response."""
-    global application_initialized
-
-    async def process_update() -> None:
-        global application_initialized
-        if not application_initialized:
-            await application.initialize()
-            application_initialized = True
-        await application.process_update(update)
-
-    try:
-        with processing_lock:
-            asyncio.run(process_update())
-    except Exception:
-        update_deduplicator.forget(update.update_id)
-        LOGGER.exception("webhook_processing_failed")
+def get_telegram_processor(application) -> TelegramUpdateProcessor:
+    """Return one asyncio processor for the current WSGI process."""
+    global telegram_processor
+    if telegram_processor is None:
+        with processor_lock:
+            if telegram_processor is None:
+                telegram_processor = TelegramUpdateProcessor(application)
+    return telegram_processor
 
 
 @app.get("/healthz")
@@ -120,40 +113,84 @@ def dashboard_asset(filename: str):
 @app.post("/webhook/<token>")
 def webhook(token: str):
     """Terima update, balas HTTP 200 segera, lalu proses update di background."""
+    request_started = time.perf_counter()
+    log_timing("webhook_received")
     if not BOT_TOKEN or token != BOT_TOKEN:
         LOGGER.warning("webhook_invalid_token")
         return jsonify(error="invalid token"), 403
 
+    parse_started = time.perf_counter()
     try:
         application = get_telegram_application()
         payload = request.get_json(force=True, silent=True)
         update = Update.de_json(payload, application.bot)
-    except Exception:
-        LOGGER.exception("webhook_request_rejected")
+    except Exception as exc:
+        LOGGER.warning("webhook_request_rejected error_type=%s", type(exc).__name__)
         return jsonify(error="invalid update"), 400
 
     if update is None:
         LOGGER.warning("webhook_invalid_update")
         return jsonify(error="invalid update"), 400
+    user_id = getattr(update.effective_user, "id", None)
+    command_name = command_name_for_update(update)
+    log_timing(
+        "update_parsed",
+        (time.perf_counter() - parse_started) * 1000,
+        update_id=update.update_id,
+        user_id=user_id,
+        command=command_name,
+        update_type="message" if getattr(update, "effective_message", None) else "other",
+    )
 
     if not update_deduplicator.mark_seen(update.update_id):
-        LOGGER.info("webhook_duplicate_update update_id=%s", update.update_id)
+        log_timing(
+            "webhook_duplicate_update",
+            update_id=update.update_id,
+            user_id=user_id,
+        )
+        log_timing(
+            "webhook_response_sent",
+            (time.perf_counter() - request_started) * 1000,
+            update_id=update.update_id,
+            user_id=user_id,
+            command=command_name,
+            status=200,
+        )
         return Response(status=200)
 
-    LOGGER.info(
-        "webhook_update user_id=%s type=%s",
-        getattr(update.effective_user, "id", None),
-        update.update_id,
-    )
+    def completed(error: BaseException | None) -> None:
+        if error is not None:
+            update_deduplicator.forget(update.update_id)
 
-    worker = threading.Thread(
-        target=process_in_background,
-        args=(application, update),
-        daemon=True,
-        name="telegram-update-worker",
-    )
-    worker.start()
+    try:
+        processor = get_telegram_processor(application)
+        processor.submit(update, completed, command_name)
+        pending_count = processor.pending_count
+    except Exception as exc:
+        update_deduplicator.forget(update.update_id)
+        LOGGER.error(
+            "webhook_schedule_failed update_id=%s error_type=%s",
+            update.update_id,
+            type(exc).__name__,
+        )
+        return Response(status=200)
 
+    log_timing(
+        "webhook_accepted",
+        (time.perf_counter() - request_started) * 1000,
+        update_id=update.update_id,
+        user_id=user_id,
+        command=command_name,
+        pending_update_count=pending_count,
+    )
+    log_timing(
+        "webhook_response_sent",
+        (time.perf_counter() - request_started) * 1000,
+        update_id=update.update_id,
+        user_id=user_id,
+        command=command_name,
+        status=200,
+    )
     return Response(status=200)
 
 

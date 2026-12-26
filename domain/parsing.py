@@ -1,6 +1,8 @@
 """Pure parsing helpers for command arguments."""
 
 import re
+from dataclasses import dataclass
+from datetime import date
 
 ARCHIVE_MONTHS = {
     "jan": 1,
@@ -43,10 +45,59 @@ ARCHIVE_MONTHS = {
 }
 
 
+@dataclass(frozen=True)
+class StoryCommand:
+    """Parsed action and payload for a /story command."""
+
+    action: str
+    story_id: int | None = None
+    story_date: date | None = None
+    text: str = ""
+
+
 def parse_task_id(text: str) -> int | None:
     """Parse exactly one numeric task ID."""
     text = text.strip()
     return int(text) if text.isdigit() else None
+
+
+def parse_story_command(args: list[str]) -> StoryCommand:
+    """Parse /story arguments without Telegram or database dependencies."""
+    text = " ".join(args).strip()
+    if not text:
+        return StoryCommand("read_today")
+
+    parts = text.split(maxsplit=2)
+    action = parts[0].lower()
+    if action in {"edit", "delete"}:
+        if len(parts) < 2:
+            raise ValueError(f"Gunakan: /story {action} <id>")
+        story_id = parse_task_id(parts[1])
+        if story_id is None:
+            raise ValueError("ID story harus berupa angka.")
+        if action == "delete":
+            if len(parts) != 2:
+                raise ValueError("Gunakan: /story delete <id>")
+            return StoryCommand("delete", story_id=story_id)
+        if len(parts) != 3 or not parts[2].strip():
+            raise ValueError("Gunakan: /story edit <id> <teks baru>")
+        story_text = parts[2].strip()
+        if len(story_text) > 3000:
+            raise ValueError("Story maksimal 3000 karakter.")
+        return StoryCommand("edit", story_id=story_id, text=story_text)
+
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            story_date = date.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError("Tanggal tidak valid. Gunakan format YYYY-MM-DD.") from exc
+        return StoryCommand("read_date", story_date=story_date)
+
+    if not text:
+        raise ValueError("Teks story tidak boleh kosong.")
+    if len(text) > 3000:
+        raise ValueError("Story maksimal 3000 karakter.")
+    return StoryCommand("add", text=text)
 
 
 def parse_archive_period(text: str, default_year: int) -> tuple[int, int | None]:

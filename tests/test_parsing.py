@@ -5,7 +5,7 @@ import pytest
 
 # Parser diuji terpisah dari Telegram API agar tidak ada panggilan jaringan.
 from domain.formatting import format_task_date
-from domain.parsing import parse_archive_period, parse_task_id
+from domain.parsing import parse_archive_period, parse_story_command, parse_task_id
 
 
 # Semua nilai ini tidak boleh diubah menjadi ID numerik.
@@ -17,6 +17,45 @@ def test_task_id_rejects_invalid(value):
 def test_task_id_accepts_number():
     # Spasi dihapus sebelum konversi dan ID dikembalikan sebagai integer.
     assert parse_task_id(" 42 ") == 42
+
+
+def test_story_parser_reads_today_when_empty_and_parses_text():
+    assert parse_story_command([]).action == "read_today"
+    command = parse_story_command(["Hari", "yang", "baik"])
+    assert (command.action, command.text) == ("add", "Hari yang baik")
+
+
+def test_story_parser_reads_valid_date_and_rejects_invalid_date():
+    command = parse_story_command(["2026-12-03"])
+    assert command.action == "read_date"
+    assert command.story_date.isoformat() == "2026-12-03"
+    with pytest.raises(ValueError, match="Tanggal tidak valid"):
+        parse_story_command(["2026-02-30"])
+
+
+@pytest.mark.parametrize(
+    ("args", "action", "story_id", "text"),
+    [
+        (["edit", "12", "Momen", "baru"], "edit", 12, "Momen baru"),
+        (["delete", "12"], "delete", 12, ""),
+    ],
+)
+def test_story_parser_edits_and_deletes(args, action, story_id, text):
+    command = parse_story_command(args)
+    assert (command.action, command.story_id, command.text) == (action, story_id, text)
+
+
+@pytest.mark.parametrize("args", [["edit", "abc", "teks"], ["delete", "abc"]])
+def test_story_parser_rejects_invalid_ids(args):
+    with pytest.raises(ValueError, match="ID story harus berupa angka"):
+        parse_story_command(args)
+
+
+def test_story_parser_rejects_empty_and_overlong_edits():
+    with pytest.raises(ValueError, match="Gunakan: /story edit"):
+        parse_story_command(["edit", "2"])
+    with pytest.raises(ValueError, match="maksimal 3000"):
+        parse_story_command(["edit", "2", "x" * 3001])
 
 
 def test_task_date_formats_day_month_and_year():

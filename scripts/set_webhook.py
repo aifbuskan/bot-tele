@@ -1,6 +1,7 @@
 """Daftarkan webhook Telegram secara manual."""
 
 # asyncio menjalankan API Telegram melalui coroutine asynchronous.
+import argparse
 import asyncio
 
 # logging menampilkan hasil webhook tanpa mencetak token rahasia secara sengaja.
@@ -29,22 +30,42 @@ logging.basicConfig(
 LOGGER = logging.getLogger(__name__)
 
 
-async def main(base_url: str) -> int:
+async def main(base_url: str, drop_pending_updates: bool = False) -> int:
     """Set webhook dan cetak informasi webhook."""
     # Hentikan operasi jika token belum tersedia di .env.
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN belum dikonfigurasi")
     bot = Bot(BOT_TOKEN)
     # Registrasi dilakukan manual, bukan saat Flask/WSGI mulai.
-    await bot.set_webhook(url=f"{base_url.rstrip('/')}/webhook/{BOT_TOKEN}")
+    await bot.set_webhook(
+        url=f"{base_url.rstrip('/')}/webhook/{BOT_TOKEN}",
+        allowed_updates=["message"],
+        max_connections=5,
+        drop_pending_updates=drop_pending_updates,
+    )
     # Ambil status terbaru untuk memastikan Telegram menyimpan URL yang benar.
     info = await bot.get_webhook_info()
-    LOGGER.info("webhook_info=%s", info)
+    LOGGER.info(
+        "webhook_configured pending_update_count=%s max_connections=%s "
+        "allowed_updates=%s drop_pending_updates=%s",
+        getattr(info, "pending_update_count", None),
+        getattr(info, "max_connections", None),
+        getattr(info, "allowed_updates", None),
+        drop_pending_updates,
+    )
+    pending_count = getattr(info, "pending_update_count", 0) or 0
+    if pending_count:
+        LOGGER.warning("webhook_has_pending_updates count=%s", pending_count)
     return 0
 
 
 if __name__ == "__main__":
-    # URL base wajib diberikan agar tidak ada domain yang salah terset.
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python scripts/set_webhook.py https://<user>.pythonanywhere.com")
-    raise SystemExit(asyncio.run(main(sys.argv[1])))
+    parser = argparse.ArgumentParser(description="Register the Telegram webhook manually.")
+    parser.add_argument("base_url", help="HTTPS public base URL")
+    parser.add_argument(
+        "--drop-pending-updates",
+        action="store_true",
+        help="Discard queued Telegram updates when re-registering the webhook.",
+    )
+    arguments = parser.parse_args()
+    raise SystemExit(asyncio.run(main(arguments.base_url, arguments.drop_pending_updates)))

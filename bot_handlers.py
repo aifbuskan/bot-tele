@@ -19,6 +19,7 @@ cmd_done = _handlers.cmd_done
 cmd_edit = _handlers.cmd_edit
 cmd_delete = _handlers.cmd_delete
 cmd_stats = _handlers.cmd_stats
+cmd_story = _handlers.cmd_story
 cmd_note = _handlers.cmd_note
 cmd_archive = _handlers.cmd_archive
 cmd_ask = _handlers.cmd_ask

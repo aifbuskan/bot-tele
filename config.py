@@ -48,6 +48,11 @@ if not DB_PATH.is_absolute():
     DB_PATH = BASE_DIR / DB_PATH
 # Zona waktu yang dapat dipakai aplikasi untuk penanganan waktu lokal.
 TZ = os.getenv("TZ", "Asia/Jakarta")
+# Per-process command limits remain intentionally in-memory for the WSGI deployment.
+ADD_RATE_LIMIT = int(os.getenv("ADD_RATE_LIMIT", "10"))
+ASK_RATE_LIMIT = int(os.getenv("ASK_RATE_LIMIT", "5"))
+RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
+TELEGRAM_UPDATE_CONCURRENCY = int(os.getenv("TELEGRAM_UPDATE_CONCURRENCY", "5"))
 # Tingkat log; nilainya dinormalisasi menjadi huruf kapital.
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 

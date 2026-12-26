@@ -122,11 +122,13 @@ def me():
             authenticated=False,
             login_ready=bool(BOT_TOKEN and TELEGRAM_BOT_USERNAME),
             bot_username=TELEGRAM_BOT_USERNAME,
+            timezone=TZ,
         )
     return jsonify(
         authenticated=True,
         user=user,
         csrf_token=session.get("csrf_token", ""),
+        timezone=TZ,
     )
 
 
@@ -147,7 +149,7 @@ def telegram_login():
     session.permanent = True
     session["telegram_user"] = user
     session["csrf_token"] = secrets.token_urlsafe(32)
-    return jsonify(authenticated=True, user=user, csrf_token=session["csrf_token"])
+    return jsonify(authenticated=True, user=user, csrf_token=session["csrf_token"], timezone=TZ)
 
 
 @api.post("/auth/logout")
@@ -258,6 +260,7 @@ def stats():
     return jsonify(stats=db_get_task_stats(int(_authenticated_user()["id"])))
 
 
+@api.get("/stories")
 @api.get("/notes")
 @_login_required
 def list_notes():
@@ -265,11 +268,14 @@ def list_notes():
     if requested_date is None:
         requested_date = datetime.now(ZoneInfo(TZ)).date().isoformat()
     if not _valid_iso_date(requested_date):
-        return jsonify(error="date_invalid"), 400
+        return jsonify(
+            error="date_invalid", message="Tanggal harus memakai format YYYY-MM-DD."
+        ), 400
     notes = db_list_daily_notes(int(_authenticated_user()["id"]), requested_date)
-    return jsonify(date=requested_date, notes=notes)
+    return jsonify(date=requested_date, stories=notes, notes=notes)
 
 
+@api.post("/stories")
 @api.post("/notes")
 @_login_required
 def create_note():
@@ -281,18 +287,27 @@ def create_note():
     text = body.get("text")
     note_date = body.get("date") or datetime.now(ZoneInfo(TZ)).date().isoformat()
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 3000:
-        return jsonify(error="note_text_invalid"), 400
+        return (
+            jsonify(
+                error="note_text_invalid",
+                message="Teks story wajib diisi dan maksimal 3000 karakter.",
+            ),
+            400,
+        )
     if not _valid_iso_date(note_date):
-        return jsonify(error="date_invalid"), 400
+        return jsonify(
+            error="date_invalid", message="Tanggal harus memakai format YYYY-MM-DD."
+        ), 400
     user_id = int(_authenticated_user()["id"])
     note_id = db_add_daily_note(user_id, note_date, text.strip())
     note = next(
         (item for item in db_list_daily_notes(user_id, note_date) if item["id"] == note_id),
         None,
     )
-    return jsonify(note=note), 201
+    return jsonify(note=note, story=note), 201
 
 
+@api.patch("/stories/<int:note_id>")
 @api.patch("/notes/<int:note_id>")
 @_login_required
 def update_note(note_id: int):
@@ -301,18 +316,29 @@ def update_note(note_id: int):
     body = _json_body()
     text = body.get("text") if body else None
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 3000:
-        return jsonify(error="note_text_invalid"), 400
+        return (
+            jsonify(
+                error="note_text_invalid",
+                message="Teks story wajib diisi dan maksimal 3000 karakter.",
+            ),
+            400,
+        )
     user_id = int(_authenticated_user()["id"])
     if not db_edit_daily_note(user_id, note_id, text.strip()):
-        return jsonify(error="note_not_found"), 404
+        return jsonify(
+            error="note_not_found", message="Story tidak ditemukan atau bukan milikmu."
+        ), 404
     return jsonify(updated=True)
 
 
+@api.delete("/stories/<int:note_id>")
 @api.delete("/notes/<int:note_id>")
 @_login_required
 def remove_note(note_id: int):
     if not _csrf_valid():
         return jsonify(error="csrf_failed"), 403
     if not db_delete_daily_note(int(_authenticated_user()["id"]), note_id):
-        return jsonify(error="note_not_found"), 404
+        return jsonify(
+            error="note_not_found", message="Story tidak ditemukan atau bukan milikmu."
+        ), 404
     return jsonify(deleted=True)

@@ -6,11 +6,12 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 
 ## Fitur
 
-- Dashboard React dengan login Telegram terverifikasi untuk task, arsip, statistik, dan jurnal
+- Dashboard React dengan login Telegram terverifikasi untuk task, arsip, statistik, dan story harian
 - `/start`, `/help`
 - `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/pending`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
 - `/stats` untuk ringkasan task aktif dan arsip
-- `/note <teks>` menambah catatan; `/note` membaca hari ini, `/note YYYY-MM-DD` membaca tanggal tertentu, `/note edit <id> <teks>` mengubah, dan `/note delete <id>` menghapus
+- `/story <teks>` menyimpan story hari ini; `/story` membaca hari ini, `/story YYYY-MM-DD` membaca tanggal tertentu, `/story edit <id> <teks>` mengubah, dan `/story delete <id>` menghapus
+- `/note` tersedia sementara sebagai alias kompatibilitas dan mengarahkan pengguna ke `/story`
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
 - `/pending` menampilkan hanya task aktif berstatus pending milik user
 - `/archive [tahun] [bulan]` untuk semua arsip tahun ini, bulan tertentu, atau tahun kustom
@@ -31,11 +32,19 @@ Tambahkan `--due YYYY-MM-DD` di akhir command untuk menetapkan tenggat yang sama
 ## Dashboard API
 
 Dashboard memakai Login Widget Telegram dan memverifikasi signature serta umur `auth_date` di server. Session menggunakan cookie HttpOnly; semua perubahan data memerlukan token CSRF. API tidak menerima `user_id` dari browser, melainkan mengambilnya dari identitas Telegram yang sudah diverifikasi.
+Endpoint `/api/me` dan login Telegram menyertakan zona waktu konfigurasi server (`TZ`) agar tanggal story hari ini pada dashboard konsisten dengan tanggal yang digunakan bot. Maksimal panjang story adalah 3000 karakter.
 
 - `GET /api/me`, `POST /api/auth/telegram`, `POST /api/auth/logout`
 - `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/<id>`
 - `GET /api/archive`, `GET /api/stats`
-- `GET/POST /api/notes`, `PATCH/DELETE /api/notes/<id>`
+- `GET/POST /api/stories`, `PATCH/DELETE /api/stories/<id>`
+- Endpoint lama `/api/notes` tetap tersedia sebagai alias dan memakai tabel `daily_notes` yang sama; respons daftar/penyimpanan menyertakan properti `notes` dan `stories` agar klien lama maupun baru tetap bekerja. Endpoint lama hanya akan dipertimbangkan untuk dihapus dalam rilis breaking terpisah setelah klien lama bermigrasi dan ada pengumuman; belum ada tanggal penghapusan.
+
+### Migrasi penyimpanan story
+
+Data lama tetap berada di tabel `daily_notes`; tidak ada rename tabel atau pemindahan isi, sehingga seluruh catatan lama dapat dibaca sebagai story tanpa kehilangan data. Sebelum menjalankan migrasi kompatibilitas pada deployment, jalankan `python scripts/migrate_story_storage.py`. Script membuat backup SQLite konsisten bernama `todo.db.pre-story-<UTC timestamp>.bak` di direktori database sebelum menjalankan inisialisasi skema idempoten.
+
+Rollback kode cukup dengan redeploy versi sebelumnya; jangan hapus atau rename `daily_notes`. Migrasi tidak mengubah kolom atau isi tabel story, sehingga backup hanya perlu dipulihkan jika terjadi kerusakan data lain. Untuk memulihkan backup, hentikan web app dan scheduled task, salin backup ke lokasi database aktif, lalu hidupkan kembali layanan.
 
 Siapkan domain bot di BotFather dengan `/setdomain`. Jangan gunakan `FLASK_SECRET_KEY` placeholder di produksi; buat secret acak stabil dan masukkan origin publik yang tepat ke `DASHBOARD_ORIGINS`.
 
@@ -79,6 +88,18 @@ npm run dev
 Buka `http://localhost:5173`; Vite meneruskan `/api` ke Flask. Build production disajikan Flask di `/` setelah `npm run build` menghasilkan `frontend/dist`.
 
 Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah setelah deploy.
+
+## Diagnosis dan Latensi
+
+Processor Telegram menggunakan satu `Application` dan event loop per proses WSGI, menginisialisasi sekali, lalu mengirim update valid untuk diproses concurrent dengan batas default 5 (`TELEGRAM_UPDATE_CONCURRENCY`). Endpoint memberi HTTP 200 setelah update dijadwalkan, tanpa menunggu handler atau Groq. Tidak ada polling, antrean persisten, atau worker terpisah. Counter pending, deduplikasi webhook, dan limiter bersifat per proses; jumlah worker WSGI harus dicek pada konfigurasi hosting.
+
+Log terstruktur mengukur `webhook_received`, `update_parsed`, `handler_start`, `db_start`, `db_connection_opened`/`db_connection_closed`, `db_end`, `ai_start`/`ai_end`, `response_sent`, dan durasi total command. `response_sent` berarti handler selesai menunggu balasan Telegram (jika ada) dan dapat mencakup waktu jaringan outbound. Log tidak boleh memuat payload, teks task/story, prompt/jawaban AI, token, atau API key. Pada production, bandingkan timing log aplikasi dengan access log WSGI untuk durasi request; pastikan access log tidak menyimpan token pada path `/webhook/`.
+
+Jalankan `python scripts/diagnose_latency.py` untuk benchmark sintetis query `/list`, `/pending`, `/archive`, `/stats`, serta ukuran DB/WAL dan jumlah row ledger pada database `DB_PATH`. Ini bukan ukuran respons Telegram/Groq production. Skrip tidak mengirim request ke layanan eksternal. `scripts/set_webhook.py` melaporkan `pending_update_count`, `max_connections`, dan `allowed_updates`; opsi `--drop-pending-updates` hanya digunakan saat sengaja membersihkan update tertunda ketika mendaftarkan ulang webhook. Periksa bahwa webhook aktif dan tidak ada polling lain yang berjalan.
+
+Baseline production sebelum perubahan belum direkam dan belum ada log deployment pascaperubahan, sehingga angka sebelum/sesudah production belum dapat dibandingkan. Setelah deploy, ukur perintah dalam kondisi sebanding; sensasi lambat juga dapat berasal dari jaringan, aplikasi Telegram, atau perangkat pengguna. Keep-alive harian memanggil `/healthz` yang ringan, tetapi tidak menjamin cold start hilang di antara request PythonAnywhere Free Tier.
+
+Daily job mempertahankan satu backup konsisten terbaru di `data/todo.db.backup` (ditimpa atomik setiap hari sebelum arsip dan pruning), sehingga disk hanya menampung satu snapshot tambahan. Sebelum rollback, redeploy versi kode terdahulu dan reload WSGI; jangan hapus file database atau `processed_updates`. Backup dapat dipakai untuk pemulihan database jika diperlukan.
 
 ## Deploy PythonAnywhere
 
@@ -157,13 +178,15 @@ Jangan jalankan polling. Konfigurasi webhook dilakukan melalui script terpisah s
     python scripts/set_webhook.py https://<user>.pythonanywhere.com
     ```
 
+    Untuk membersihkan update Telegram yang menunggu saat registrasi ulang yang disengaja, tambahkan `--drop-pending-updates`.
+
 9. Buat satu Scheduled Task harian pukul `00:05` server time:
 
     ```bash
     python /home/<user>/todo_bot/scripts/daily_job.py
     ```
 
-    Task ini melakukan keep-alive dan arsip bulanan.
+    Task ini melakukan keep-alive, backup konsisten terakhir, arsip bulanan, dan pruning ledger update yang lebih tua dari 90 hari.
 
 ## Migrasi ID di PythonAnywhere
 
@@ -179,7 +202,7 @@ Migrasi mengarsipkan task dari bulan sebelumnya dan memberi nomor ulang task akt
 
 ## Rollback
 
-Untuk rollback kode, redeploy versi sebelumnya dan biarkan tabel `processed_updates`, `task_id_period`, dan `daily_notes` tetap ada. Migrasi ID tidak menghapus task, tetapi mengubah ID task aktif; pulihkan backup database yang dibuat sebelum migrasi bila perlu mengembalikan ID lama.
+Untuk rollback kode, redeploy versi sebelumnya dan biarkan tabel `processed_updates`, `task_id_period`, dan `daily_notes` tetap ada. Migrasi ID tidak menghapus task, tetapi mengubah ID task aktif; pulihkan backup database yang dibuat sebelum migrasi bila perlu mengembalikan ID lama. Rollback story tidak memerlukan perubahan skema: versi sebelumnya tetap membaca data di `daily_notes`.
 
 Untuk menghentikan penerimaan update Telegram:
 

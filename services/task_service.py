@@ -9,6 +9,7 @@ from database import (
     db_add_task_once,
     db_add_tasks_once,
     db_archive_old_tasks,
+    db_backup_database,
     db_delete_daily_note,
     db_delete_task,
     db_done_task,
@@ -22,6 +23,7 @@ from database import (
     db_list_done_tasks,
     db_list_pending_tasks,
     db_list_tasks,
+    db_prune_processed_updates,
 )
 
 
@@ -112,6 +114,14 @@ class TaskService:
     def archive_old_tasks(self) -> int:
         """Archive old tasks in one database transaction."""
         return db_archive_old_tasks(*self._path_args())
+
+    def backup_database(self) -> dict[str, int | str]:
+        """Create a consistent SQLite backup for scheduled recovery."""
+        return db_backup_database(*self._path_args())
+
+    def prune_processed_updates(self, retention_days: int = 90) -> int:
+        """Prune old /add idempotency receipts after the retry retention period."""
+        return db_prune_processed_updates(retention_days, *self._path_args())
 
     def _path_args(self) -> tuple:
         return (self.db_path,) if self.db_path is not None else ()

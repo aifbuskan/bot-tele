@@ -1,7 +1,7 @@
 """Unit test handler command through the application service boundary."""
 
 import asyncio
-from datetime import datetime as DateTime
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -34,6 +34,14 @@ class FakeTaskService:
     def list_all_archive(self, user_id):
         self.all_archive_call = user_id
         return self.all_archive
+
+
+class FakeStoryService:
+    def __init__(self):
+        self.current_date = date(2026, 12, 3)
+
+    def today(self):
+        return self.current_date
 
 
 def test_list_includes_tasks_from_different_months(monkeypatch):
@@ -106,7 +114,7 @@ def test_pending_reports_empty_list():
     asyncio.run(handlers.cmd_pending(update, SimpleNamespace()))
 
     update.message.reply_text.assert_awaited_once_with(
-        "Tidak ada task pending. Semua task sudah selesai!"
+        "Belum ada task yang perlu diselesaikan. Tambahkan dengan /add <teks>."
     )
 
 
@@ -196,8 +204,7 @@ def test_delete_logs_missing_task_without_task_content(caplog):
 
     assert "task_delete_missed user_id=42 task_id=17" in caplog.text
     assert (
-        "Task tidak ditemukan atau bukan milik kamu."
-        in update.message.reply_text.await_args.args[0]
+        "Task tidak ditemukan atau bukan milikmu." in update.message.reply_text.await_args.args[0]
     )
 
 
@@ -229,9 +236,7 @@ def test_edit_reports_task_not_owned():
 
     asyncio.run(handlers.cmd_edit(update, SimpleNamespace(args=["7", "Tugas", "baru"])))
 
-    update.message.reply_text.assert_awaited_once_with(
-        "Task tidak ditemukan atau bukan milik kamu."
-    )
+    update.message.reply_text.assert_awaited_once_with("Task tidak ditemukan atau bukan milikmu.")
 
 
 def test_stats_reports_active_and_archived_counts():
@@ -253,93 +258,135 @@ def test_stats_reports_active_and_archived_counts():
     asyncio.run(handlers.cmd_stats(update, SimpleNamespace()))
 
     message = update.message.reply_text.await_args.args[0]
-    assert "<b>AKTIF</b>" in message
+    assert "<b>TASK AKTIF</b>" in message
     assert "Jumlah      <b>5</b>" in message
-    assert "<b>ARSIP</b>" in message
+    assert "<b>TASK DIARSIPKAN</b>" in message
     assert "Jumlah      <b>9</b>" in message
     assert "Progres selesai: <b>57%</b>" in message
     assert "8/14 task" in message
 
 
-def test_note_saves_entry_with_configured_local_date(monkeypatch):
-    class FrozenDateTime:
-        @staticmethod
-        def now(tz=None):
-            return DateTime(2026, 12, 3, 10, 0, tzinfo=tz)
-
-    monkeypatch.setattr("telegram_handlers.commands.datetime", FrozenDateTime)
-    service = FakeTaskService()
-    service.add_daily_note = Mock(return_value=15)
-    handlers = CommandHandlers(service)
+def test_story_saves_entry_with_configured_local_date():
+    service = FakeStoryService()
+    service.add = Mock(return_value=15)
+    handlers = CommandHandlers(story_service=service)
     update = SimpleNamespace(
         effective_user=SimpleNamespace(id=42),
         message=SimpleNamespace(reply_text=AsyncMock()),
     )
 
-    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["Hari", "yang", "baik"])))
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=["Hari", "yang", "baik"])))
 
-    service.add_daily_note.assert_called_once_with(42, "2026-12-03", "Hari yang baik")
-    update.message.reply_text.assert_awaited_once_with(
-        "✨ <b>CATATAN TERSIMPAN</b>\n━━━━━━━━━━━━━━━━\n🗓 03-12-2026  ·  ID <b>#15</b>",
-        parse_mode="HTML",
-    )
+    service.add.assert_called_once_with(42, date(2026, 12, 3), "Hari yang baik")
+    update.message.reply_text.assert_awaited_once_with("✨ Story hari ini tersimpan (#15).")
 
 
-def test_note_shows_entries_for_requested_date():
-    service = FakeTaskService()
-    service.list_daily_notes = Mock(
+def test_story_shows_entries_for_requested_date_as_plain_text():
+    service = FakeStoryService()
+    service.list = Mock(
         return_value=[
-            {"id": 8, "note_text": "Catatan kedua"},
-            {"id": 7, "note_text": "Catatan pertama"},
+            {"id": 8, "note_text": "Story kedua"},
+            {"id": 7, "note_text": "<script>alert(1)</script>"},
         ]
     )
-    handlers = CommandHandlers(service)
+    handlers = CommandHandlers(story_service=service)
     update = SimpleNamespace(
         effective_user=SimpleNamespace(id=42),
         message=SimpleNamespace(reply_text=AsyncMock()),
     )
 
-    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["2026-12-02"])))
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=["2026-12-02"])))
 
-    service.list_daily_notes.assert_called_once_with(42, "2026-12-02")
+    service.list.assert_called_once_with(42, date(2026, 12, 2))
     message = update.message.reply_text.await_args.args[0]
-    assert "CATATAN HARIAN · 02-12-2026" in message
-    assert "<b>#7</b> · Catatan pertama" in message
-    assert "<b>#8</b> · Catatan kedua" in message
-    assert message.index("Catatan pertama") < message.index("Catatan kedua")
+    assert "STORY · 02-12-2026" in message
+    assert "#7 · <script>alert(1)</script>" in message
+    assert "#8 · Story kedua" in message
+    assert message.index("<script>") < message.index("Story kedua")
+    assert "parse_mode" not in update.message.reply_text.await_args.kwargs
 
 
-def test_note_edit_uses_note_id_and_new_text():
-    service = FakeTaskService()
-    service.edit_daily_note = Mock(return_value=True)
-    handlers = CommandHandlers(service)
+def test_story_edit_uses_story_id_and_new_text():
+    service = FakeStoryService()
+    service.edit = Mock(return_value=True)
+    handlers = CommandHandlers(story_service=service)
     update = SimpleNamespace(
         effective_user=SimpleNamespace(id=42),
         message=SimpleNamespace(reply_text=AsyncMock()),
     )
 
-    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["edit", "19", "Teks", "baru"])))
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=["edit", "19", "Teks", "baru"])))
 
-    service.edit_daily_note.assert_called_once_with(42, 19, "Teks baru")
-    update.message.reply_text.assert_awaited_once_with(
-        "✏️ Catatan <b>#19</b> diperbarui.", parse_mode="HTML"
-    )
+    service.edit.assert_called_once_with(42, 19, "Teks baru")
+    update.message.reply_text.assert_awaited_once_with("✏️ Story #19 berhasil diperbarui.")
 
 
-def test_note_delete_rejects_note_owned_by_another_user():
-    service = FakeTaskService()
-    service.delete_daily_note = Mock(return_value=False)
-    handlers = CommandHandlers(service)
+def test_story_delete_rejects_story_owned_by_another_user():
+    service = FakeStoryService()
+    service.delete = Mock(return_value=False)
+    handlers = CommandHandlers(story_service=service)
     update = SimpleNamespace(
         effective_user=SimpleNamespace(id=42),
         message=SimpleNamespace(reply_text=AsyncMock()),
     )
 
-    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["delete", "19"])))
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=["delete", "19"])))
 
-    service.delete_daily_note.assert_called_once_with(42, 19)
+    service.delete.assert_called_once_with(42, 19)
+    update.message.reply_text.assert_awaited_once_with("ID tidak ditemukan atau bukan milikmu.")
+
+
+def test_story_empty_state_and_invalid_date_are_actionable():
+    service = FakeStoryService()
+    service.list = Mock(return_value=[])
+    handlers = CommandHandlers(story_service=service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=[])))
+    service.list.assert_called_once_with(42, date(2026, 12, 3))
     update.message.reply_text.assert_awaited_once_with(
-        "Catatan tidak ditemukan atau bukan milik kamu."
+        "Belum ada story untuk hari ini. Tulis dengan /story <teks>."
+    )
+    update.message.reply_text.reset_mock()
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=["2026-02-30"])))
+    update.message.reply_text.assert_awaited_once_with(
+        "Tanggal tidak valid. Gunakan format YYYY-MM-DD."
+    )
+
+
+def test_help_promotes_story_not_note():
+    handlers = CommandHandlers(FakeTaskService(), FakeStoryService())
+    update = SimpleNamespace(message=SimpleNamespace(reply_text=AsyncMock()))
+
+    asyncio.run(handlers.cmd_help(update, SimpleNamespace()))
+
+    help_text = update.message.reply_text.await_args.args[0]
+    assert "<b>Story</b>" in help_text
+    assert "/story" in help_text
+    assert "/note" not in help_text
+
+
+def test_note_alias_displays_migration_guidance_then_runs_story():
+    stories = FakeStoryService()
+    stories.add = Mock(return_value=16)
+    handlers = CommandHandlers(story_service=stories)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_note(update, SimpleNamespace(args=["Momen", "lama"])))
+
+    assert (
+        update.message.reply_text.await_args_list[0]
+        .args[0]
+        .startswith("Perintah /note telah diganti")
+    )
+    assert update.message.reply_text.await_args_list[1].args[0] == (
+        "✨ Story hari ini tersimpan (#16)."
     )
 
 
@@ -440,7 +487,9 @@ def test_add_rejects_invalid_deadline_format():
     )
 
     service.add_many_once.assert_not_called()
-    update.message.reply_text.assert_awaited_once_with("Tenggat harus memakai format YYYY-MM-DD.")
+    update.message.reply_text.assert_awaited_once_with(
+        "Tanggal tenggat tidak valid. Gunakan format YYYY-MM-DD."
+    )
 
 
 def test_add_rejects_empty_item_without_saving():

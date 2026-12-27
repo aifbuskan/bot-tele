@@ -5,7 +5,7 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from telegram_handlers.commands import CommandHandlers
+from telegram_handlers.commands import CommandHandlers, _format_recap_answer
 
 
 class FakeTaskService:
@@ -166,7 +166,27 @@ def test_monthly_recap_discloses_ai_data_and_generates_current_month(monkeypatch
 
     replies = [call.args[0] for call in update.message.reply_text.await_args_list]
     assert "ke Groq" in replies[0]
-    assert "Rekap Desember" in replies[1]
+    assert "REKAP DESEMBER 2026" in replies[1]
+    assert update.message.reply_text.await_args_list[1].kwargs["parse_mode"] == "HTML"
+
+
+def test_recap_answer_is_structured_and_html_safe():
+    lines = _format_recap_answer(
+        "## Pencapaian\n**Belajar <Python>**\n- Tetap konsisten",
+        "Desember 2026",
+        {
+            "tasks_created": 3,
+            "tasks_pending": 1,
+            "tasks_completed": 2,
+            "stories_count": 4,
+        },
+    )
+
+    text = "\n".join(lines)
+    assert "📊 <b>RINGKASAN</b>" in text
+    assert "<b>Belajar &lt;Python&gt;</b>" in text
+    assert "• Tetap konsisten" in text
+    assert "<b>Pencapaian</b>" in text
 
 
 def test_monthly_recap_reports_empty_month_before_ai_request(monkeypatch):

@@ -3,6 +3,7 @@
 import asyncio
 import html
 import logging
+import re
 import time
 from datetime import date
 
@@ -494,9 +495,10 @@ class CommandHandlers:
             (time.perf_counter() - ai_started) * 1000,
             status="ok",
         )
-        if len(answer) > 4000:
-            answer = answer[:3990].rstrip() + "..."
-        await update.message.reply_text(answer)
+        formatted_answer = _format_recap_answer(answer, month_label, stats)
+        title = f"📅 <b>REKAP {html.escape(month_label.upper())}</b>"
+        for chunk in _chunk_message_lines(title, formatted_answer):
+            await update.message.reply_text(chunk, parse_mode="HTML")
 
     async def cmd_unknown(self, update: Update, context) -> None:
         message = update.effective_message
@@ -512,6 +514,42 @@ class CommandHandlers:
 
     async def cmd_ping(self, update: Update, context) -> None:
         await update.message.reply_text("pong")
+
+
+def _format_recap_answer(answer: str, month_label: str, stats: dict[str, int]) -> list[str]:
+    """Format a monthly AI answer as compact, Telegram-safe HTML lines."""
+    del month_label
+    lines = ["━━━━━━━━━━━━━━━━", "📊 <b>RINGKASAN</b>"]
+    lines.append(
+        "• <b>{created}</b> task dibuat · <b>{pending}</b> belum selesai · "
+        "<b>{completed}</b> selesai · <b>{stories}</b> story".format(
+            created=stats.get("tasks_created", 0),
+            pending=stats.get("tasks_pending", 0),
+            completed=stats.get("tasks_completed", 0),
+            stories=stats.get("stories_count", 0),
+        )
+    )
+    lines.extend(["", "✨ <b>SOROTAN BULAN INI</b>"])
+
+    previous_blank = False
+    for raw_line in answer.strip().splitlines():
+        line = raw_line.strip()
+        if not line:
+            if not previous_blank:
+                lines.append("")
+                previous_blank = True
+            continue
+        previous_blank = False
+
+        escaped = html.escape(line)
+        escaped = re.sub(r"^#{1,6}\s*(.+)$", r"<b>\1</b>", escaped)
+        escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped)
+        escaped = re.sub(r"__(.+?)__", r"<b>\1</b>", escaped)
+        escaped = re.sub(r"^[-*]\s+", "• ", escaped)
+        escaped = re.sub(r"^>\s*", "", escaped)
+        lines.append(escaped)
+
+    return lines
 
 
 def _chunk_archive_lines(lines: list[str], limit: int = 3800) -> list[str]:

@@ -300,6 +300,36 @@ def db_done_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> b
         return cursor.rowcount > 0
 
 
+def db_done_tasks(
+    user_id: int, task_ids: list[int], db_path: Path | str = DB_PATH
+) -> dict[str, list[int]]:
+    """Tandai beberapa task milik user sebagai selesai dalam satu transaksi."""
+    unique_ids = list(dict.fromkeys(task_ids))
+    if not unique_ids:
+        return {"done": [], "not_found": []}
+
+    placeholders = ",".join("?" for _ in unique_ids)
+    params: tuple[Any, ...] = (user_id, *unique_ids)
+    with db_connect(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT id FROM tasks WHERE user_id = ? AND id IN ({placeholders})",
+            params,
+        ).fetchall()
+        found_ids = [int(row["id"]) for row in rows]
+        if found_ids:
+            found_placeholders = ",".join("?" for _ in found_ids)
+            conn.execute(
+                "UPDATE tasks SET status = 'done', done_at = datetime('now') "
+                f"WHERE user_id = ? AND id IN ({found_placeholders})",
+                (user_id, *found_ids),
+            )
+
+    return {
+        "done": [task_id for task_id in unique_ids if task_id in found_ids],
+        "not_found": [task_id for task_id in unique_ids if task_id not in found_ids],
+    }
+
+
 def db_set_task_status(
     user_id: int, task_id: int, status: str, db_path: Path | str = DB_PATH
 ) -> bool:

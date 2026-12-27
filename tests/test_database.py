@@ -21,6 +21,7 @@ from database import (
     db_delete_daily_note,
     db_delete_task,
     db_done_task,
+    db_done_tasks,
     db_edit_daily_note,
     db_edit_task,
     db_get_monthly_recap_data,
@@ -172,6 +173,24 @@ def test_crud_and_user_isolation(tmp_path):
     assert not db_done_task(20, task_id, db_path)
     assert db_delete_task(10, task_id, db_path)
     assert db_list_tasks(10, db_path=db_path) == []
+
+
+def test_done_tasks_supports_multiple_ids_and_user_isolation(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    first_id = db_add_task(10, "Pertama", db_path)
+    second_id = db_add_task(10, "Kedua", db_path)
+    other_id = db_add_task(20, "Milik lain", db_path)
+
+    result = db_done_tasks(10, [first_id, second_id, other_id, 999], db_path)
+
+    assert result == {
+        "done": [first_id, second_id],
+        "not_found": [other_id, 999],
+    }
+    tasks = db_list_tasks(10, db_path=db_path)
+    assert all(task["status"] == "done" for task in tasks)
+    assert db_list_tasks(20, db_path=db_path)[0]["status"] == "pending"
 
 
 def test_list_pending_tasks_filters_status_and_user(tmp_path):

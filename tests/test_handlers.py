@@ -206,6 +206,40 @@ def test_monthly_recap_reports_empty_month_before_ai_request(monkeypatch):
     assert "Belum ada data task atau story" in update.message.reply_text.await_args.args[0]
 
 
+def test_done_accepts_multiple_ids_and_reports_missing():
+    service = FakeTaskService()
+    service.mark_many_done = Mock(return_value={"done": [1, 3], "not_found": [99]})
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_done(update, SimpleNamespace(args=["1", "3,99"])))
+
+    service.mark_many_done.assert_called_once_with(42, [1, 3, 99])
+    update.message.reply_text.assert_awaited_once()
+    reply = update.message.reply_text.await_args.args[0]
+    assert "#1" in reply and "#3" in reply and "#99" in reply
+
+
+def test_done_rejects_non_numeric_multi_id():
+    service = FakeTaskService()
+    service.mark_many_done = Mock()
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_done(update, SimpleNamespace(args=["1", "abc"])))
+
+    service.mark_many_done.assert_not_called()
+    update.message.reply_text.assert_awaited_once_with(
+        "ID harus berupa angka. Contoh: /done 3 atau /done 1 3 5."
+    )
+
+
 def test_archive_without_args_groups_all_years_and_months():
     service = FakeTaskService()
     service.all_archive = [

@@ -16,6 +16,7 @@ from database import (
     db_delete_daily_note,
     db_delete_task,
     db_done_task,
+    db_done_tasks,
     db_edit_daily_note,
     db_edit_task,
     db_get_monthly_recap_data,
@@ -66,6 +67,10 @@ class TaskService:
     def mark_done(self, user_id: int, task_id: int) -> bool:
         """Mark a task done only when it belongs to the user."""
         return db_done_task(user_id, task_id, *self._path_args())
+
+    def mark_many_done(self, user_id: int, task_ids: list[int]) -> dict[str, list[int]]:
+        """Mark several owned tasks done in one transaction."""
+        return db_done_tasks(user_id, task_ids, *self._path_args())
 
     def edit(self, user_id: int, task_id: int, text: str) -> bool:
         """Edit a task only when it belongs to the user."""

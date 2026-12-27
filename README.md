@@ -8,7 +8,7 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 
 - Dashboard React dengan login Telegram terverifikasi untuk task, arsip, statistik, dan story harian
 - `/start`, `/help`
-- `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/pending`, `/done <id>`, `/edit <id> <teks>`, `/delete <id>`
+- `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/pending`, `/done <id> [id ...]`, `/edit <id> <teks>`, `/delete <id>`
 - `/stats` untuk ringkasan task aktif dan arsip
 - `/story <teks>` menyimpan story hari ini; `/story` membaca hari ini, `/story YYYY-MM-DD` membaca tanggal tertentu, `/story edit <id> <teks>` mengubah, dan `/story delete <id>` menghapus
 - `/note` tersedia sementara sebagai alias kompatibilitas dan mengarahkan pengguna ke `/story`

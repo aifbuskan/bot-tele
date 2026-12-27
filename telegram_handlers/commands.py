@@ -56,7 +56,7 @@ class CommandHandlers:
             "maksimal 500 karakter per task\n"
             "/list — lihat semua task aktif\n"
             "/pending — lihat task yang belum selesai\n"
-            "/done &lt;id&gt; — tandai task selesai\n"
+            "/done &lt;id&gt; [id ...] — tandai satu atau beberapa task selesai\n"
             "/edit &lt;id&gt; &lt;teks&gt; — ubah task\n"
             "/delete &lt;id&gt; — hapus task\n"
             "/stats — lihat ringkasan task\n\n"
@@ -178,17 +178,48 @@ class CommandHandlers:
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
     async def cmd_done(self, update: Update, context) -> None:
+        """Tandai satu atau beberapa task milik pengguna sebagai selesai."""
         user_id = update.effective_user.id
-        task_id = parse_task_id(" ".join(context.args))
-        if task_id is None:
-            await update.message.reply_text("ID harus berupa angka. Contoh: /done 3.")
+        raw_ids = " ".join(context.args).replace(",", " ").split()
+        if not raw_ids:
+            await update.message.reply_text("Gunakan: /done <id> atau /done <id1> <id2> <id3>")
             return
-        if not self.tasks.mark_done(user_id, task_id):
-            await update.message.reply_text("Task tidak ditemukan atau bukan milikmu.")
+
+        task_ids = [parse_task_id(token) for token in raw_ids]
+        if any(task_id is None for task_id in task_ids):
+            await update.message.reply_text(
+                "ID harus berupa angka. Contoh: /done 3 atau /done 1 3 5."
+            )
             return
-        await update.message.reply_text(
-            f"✅ Task <b>#{task_id}</b> ditandai selesai.", parse_mode="HTML"
-        )
+
+        unique_ids = list(dict.fromkeys(task_id for task_id in task_ids if task_id is not None))
+        if hasattr(self.tasks, "mark_many_done"):
+            result = self.tasks.mark_many_done(user_id, unique_ids)
+            done_ids = result["done"]
+            not_found_ids = result["not_found"]
+        else:
+            done_ids = []
+            not_found_ids = []
+            for task_id in unique_ids:
+                if self.tasks.mark_done(user_id, task_id):
+                    done_ids.append(task_id)
+                else:
+                    not_found_ids.append(task_id)
+
+        if len(done_ids) == 1 and not not_found_ids:
+            await update.message.reply_text(
+                f"✅ Task <b>#{done_ids[0]}</b> ditandai selesai.", parse_mode="HTML"
+            )
+            return
+
+        lines = []
+        if done_ids:
+            done_labels = ", ".join(f"#{task_id}" for task_id in done_ids)
+            lines.append(f"✅ Task {done_labels} ditandai selesai.")
+        if not_found_ids:
+            not_found_labels = ", ".join(f"#{task_id}" for task_id in not_found_ids)
+            lines.append(f"⚠️ Task {not_found_labels} tidak ditemukan atau bukan milikmu.")
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
     async def cmd_edit(self, update: Update, context) -> None:
         """Edit teks task aktif milik pengguna."""

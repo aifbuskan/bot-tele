@@ -141,6 +141,38 @@ def test_monthly_recap_sends_grounded_context_and_bounds_story_text(monkeypatch)
     assert '"stories": 1' in content
 
 
+def test_summarize_daily_stories_requests_good_and_bad_summary(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "Hal baik: belajar. Tantangan: lelah."}}]}
+
+    def fake_post(url, **kwargs):
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setattr("ai_service.GROQ_API_KEY", "test-key")
+    monkeypatch.setattr("ai_service.GROQ_MODEL", "test-model")
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    answer = ai_service.summarize_daily_stories(
+        "2026-12-03",
+        [{"note_date": "2026-12-03", "note_text": "Hari ini berhasil belajar dan merasa lelah"}],
+    )
+
+    assert answer == "Hal baik: belajar. Tantangan: lelah."
+    content = captured["json"]["messages"][1]["content"]
+    assert "2026-12-03" in content
+    assert "Hari ini berhasil belajar" in content
+    system_prompt = captured["json"]["messages"][0]["content"]
+    assert "Hal baik" in system_prompt
+    assert "buruk" in system_prompt
+
+
 def test_ask_groq_requires_api_key(monkeypatch):
     monkeypatch.setattr("ai_service.GROQ_API_KEY", "")
 

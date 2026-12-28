@@ -555,12 +555,14 @@ def db_delete_story(user_id: int, story_id: int, db_path: Path | str = DB_PATH) 
 
 
 def db_delete_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> bool:
-    """Hapus task milik user."""
+    """Hapus task milik user dan rapatkan kembali ID task aktif."""
     with db_connect(db_path) as conn:
         # Hapus hanya jika id dan kepemilikan user cocok.
         cursor = conn.execute("DELETE FROM tasks WHERE id = ? AND user_id = ?", (task_id, user_id))
-        # Nilai True berarti penghapusan berhasil dilakukan.
-        return cursor.rowcount > 0
+        if not cursor.rowcount:
+            return False
+        _db_renumber_active_task_ids(conn)
+        return True
 
 
 def db_get_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> dict[str, Any] | None:

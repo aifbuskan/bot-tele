@@ -135,9 +135,9 @@ Aturan:
 | `/pending` | — | Semua task aktif berstatus pending milik user |
 | `/done` | `<id> [id ...]` | Tandai satu atau beberapa task milik user selesai; ID dipisahkan spasi atau koma |
 | `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
-| `/delete` | `<id>` | Hapus task milik user |
+| `/delete` | `<id>` | Hapus task milik user dan rapatkan kembali ID task aktif |
 | `/stats` | — | Ringkasan task aktif dan arsip |
-| `/story` | `[teks atau YYYY-MM-DD]`, `edit <id> <teks>`, `delete <id>` | Tambah, tampilkan, ubah, atau hapus story milik user |
+| `/story` | `[teks atau YYYY-MM-DD]`, `edit <id> <teks>`, `delete <id>`, `ai [YYYY-MM-DD]` | Tambah, tampilkan, ubah, hapus, atau ringkas story milik user |
 | `/archive` | `[tahun] [bulan]` | Tanpa argumen tampilkan semua arsip dikelompokkan per tahun dan bulan; filter tahun/bulan opsional |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
 | `/recap` | `[YYYY-MM]` | Buat rekap bulanan AI dari task dan story milik pengguna; tanpa argumen memakai bulan berjalan hingga hari ini |
@@ -146,12 +146,14 @@ Aturan tambahan:
 - `/list` kosong: `Belum ada task. Tambah dengan /add <teks>`.
 - `/add` hanya boleh membuat task sekali untuk satu Telegram `update_id`; command baru dari pengguna memiliki ID baru dan tetap membuat task baru.
 - ID task aktif dimulai dari 1 setiap bulan. Saat bulan berganti, task lama diarsipkan dan ID task aktif bulan baru disusun ulang dalam transaksi.
+- Setelah task aktif berhasil dihapus, seluruh ID task aktif disusun ulang berurutan mulai dari 1 berdasarkan waktu pembuatan dalam transaksi yang sama. ID task aktif milik user lain dapat ikut berubah karena ID merupakan primary key global.
 - `/add task1, task2, task3` menambahkan beberapa task dalam satu command; item kosong ditolak.
 - Maksimal 10 task per command `/add`; `task_text` maksimal 500 karakter per item.
 - `/add task1, task2 --due 2026-12-10` memberi tenggat sama kepada semua task dalam satu command; format harus `YYYY-MM-DD`.
 - `/edit <id> <teks>` hanya mengubah task aktif milik user; teks maksimal 500 karakter.
 - `/stats` menghitung task pending/selesai yang aktif dan diarsipkan milik user.
 - `/story <teks>` menyimpan story pada tanggal lokal hari ini berdasarkan `TZ`; beberapa story per hari didukung. `/story` menampilkan story hari ini dan `/story YYYY-MM-DD` menampilkan tanggal tertentu dengan ID story. `/story edit <id> <teks>` mengubah story dan `/story delete <id>` menghapusnya; semua operasi membatasi `user_id`. Teks story wajib berisi teks dan maksimal 3000 karakter. `/note` tersedia sementara sebagai alias yang mengarahkan pengguna ke `/story`.
+- `/story ai [YYYY-MM-DD]` merangkum seluruh story milik user pada satu tanggal lokal, membedakan hal baik dan hal buruk/tantangan, serta memberi langkah ringan berikutnya. Tanpa tanggal memakai hari ini; tanggal mendatang ditolak. Sebelum request, beri tahu bahwa story dikirim ke Groq dan gunakan batas rate-limit AI `/ask`.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
 - `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. `/archive 2026` memilih semua arsip tahun 2026. Format lama `YYYY-MM` tetap diterima.
@@ -275,6 +277,7 @@ Larangan dependency:
 - SQLite wajib memakai WAL dan foreign keys.
 - Operasi tulis wajib commit/rollback melalui `with conn:` atau context setara.
 - `/done` dan `/delete` wajib memfilter `id` dan `user_id` pada query database.
+- Penghapusan task aktif dan penomoran ulang ID task aktif wajib menjadi satu transaksi; ID disusun global karena `tasks.id` adalah primary key global.
 - Telegram dapat mengirim update berulang, sehingga efek ganda harus dihindari.
 - `python-telegram-bot.Application.initialize()` boleh dijalankan sebelum handler diproses.
 - Jangan panggil `setWebhook()` saat startup Flask.

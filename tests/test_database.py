@@ -266,6 +266,30 @@ def test_add_task_once_remains_deduplicated_after_task_deletion(tmp_path):
     assert db_list_tasks(10, db_path=db_path) == []
 
 
+def test_delete_task_compacts_active_ids_across_users(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    first_id = db_add_task(10, "Task pertama", db_path)
+    deleted_id = db_add_task(20, "Task dihapus", db_path)
+    third_id = db_add_task(10, "Task ketiga", db_path)
+    fourth_id = db_add_task(20, "Task keempat", db_path)
+
+    assert db_delete_task(20, deleted_id, db_path)
+
+    user_10_tasks = db_list_tasks(10, db_path=db_path)
+    user_20_tasks = db_list_tasks(20, db_path=db_path)
+    assert [(task["id"], task["task_text"]) for task in user_10_tasks] == [
+        (first_id, "Task pertama"),
+        (2, "Task ketiga"),
+    ]
+    assert [(task["id"], task["task_text"]) for task in user_20_tasks] == [
+        (3, "Task keempat"),
+    ]
+    assert db_add_task(10, "Task berikutnya", db_path) == 4
+    assert third_id == 3
+    assert fourth_id == 4
+
+
 def test_add_tasks_once_inserts_batch_and_deduplicates_whole_update(tmp_path):
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)

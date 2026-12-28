@@ -84,6 +84,17 @@ def parse_story_command(args: list[str]) -> StoryCommand:
 
     parts = text.split(maxsplit=2)
     action = parts[0].lower()
+    if action == "ai":
+        if len(parts) == 1:
+            return StoryCommand("summarize")
+        if len(parts) != 2:
+            raise ValueError("Gunakan: /story ai [YYYY-MM-DD]")
+        try:
+            story_date = date.fromisoformat(parts[1])
+        except ValueError as exc:
+            raise ValueError("Tanggal tidak valid. Gunakan format YYYY-MM-DD.") from exc
+        return StoryCommand("summarize", story_date=story_date)
+
     if action in {"edit", "delete"}:
         if len(parts) < 2:
             raise ValueError(f"Gunakan: /story {action} <id>")

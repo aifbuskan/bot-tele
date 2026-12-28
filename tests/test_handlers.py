@@ -403,6 +403,51 @@ def test_story_saves_entry_with_configured_local_date():
     update.message.reply_text.assert_awaited_once_with("✨ Story hari ini tersimpan (#15).")
 
 
+def test_story_ai_summarizes_today_entries_with_good_and_bad(monkeypatch):
+    service = FakeStoryService()
+    service.list = Mock(
+        return_value=[
+            {"id": 8, "note_date": "2026-12-03", "note_text": "Berhasil menyelesaikan proyek"},
+            {"id": 7, "note_date": "2026-12-03", "note_text": "Masih merasa lelah"},
+        ]
+    )
+
+    async def fake_to_thread(function, story_date, stories):
+        assert function.__name__ == "summarize_daily_stories"
+        assert story_date == "2026-12-03"
+        assert len(stories) == 2
+        return "Hal baik: proyek selesai.\nHal buruk: merasa lelah."
+
+    monkeypatch.setattr("telegram_handlers.commands.asyncio.to_thread", fake_to_thread)
+    handlers = CommandHandlers(story_service=service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=["ai"])))
+
+    service.list.assert_called_once_with(42, date(2026, 12, 3))
+    replies = [call.args[0] for call in update.message.reply_text.await_args_list]
+    assert "ke Groq" in replies[0]
+    assert "Hal baik: proyek selesai." in replies[1]
+
+
+def test_story_ai_rejects_future_date():
+    service = FakeStoryService()
+    handlers = CommandHandlers(story_service=service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_story(update, SimpleNamespace(args=["ai", "2026-12-04"])))
+
+    update.message.reply_text.assert_awaited_once_with(
+        "Ringkasan untuk tanggal mendatang belum tersedia."
+    )
+
+
 def test_story_shows_entries_for_requested_date_as_plain_text():
     service = FakeStoryService()
     service.list = Mock(

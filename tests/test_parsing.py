@@ -47,6 +47,20 @@ def test_story_parser_reads_today_when_empty_and_parses_text():
     assert (command.action, command.text) == ("add", "Hari yang baik")
 
 
+def test_story_parser_accepts_ai_summary_without_date_and_with_valid_date():
+    assert parse_story_command(["ai"]).action == "summarize"
+    command = parse_story_command(["ai", "2026-12-03"])
+    assert command.action == "summarize"
+    assert command.story_date.isoformat() == "2026-12-03"
+
+
+def test_story_parser_rejects_invalid_ai_summary_arguments():
+    with pytest.raises(ValueError, match="Tanggal tidak valid"):
+        parse_story_command(["ai", "2026-02-30"])
+    with pytest.raises(ValueError, match="Gunakan: /story ai"):
+        parse_story_command(["ai", "2026-12-03", "extra"])
+
+
 def test_story_parser_reads_valid_date_and_rejects_invalid_date():
     command = parse_story_command(["2026-12-03"])
     assert command.action == "read_date"

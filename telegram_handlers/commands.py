@@ -9,7 +9,13 @@ from datetime import date
 
 from telegram import Update
 
-from ai_service import GroqNotConfiguredError, GroqServiceError, ask_groq, create_monthly_recap
+from ai_service import (
+    GroqNotConfiguredError,
+    GroqServiceError,
+    ask_groq,
+    create_monthly_recap,
+    summarize_daily_stories,
+)
 from config import ADD_RATE_LIMIT, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS
 from domain.formatting import ARCHIVE_MONTH_LABELS, ARCHIVE_MONTH_NAMES, format_task_date
 from domain.parsing import (
@@ -44,6 +50,7 @@ class CommandHandlers:
             "Halo! Saya siap membantu mengatur task dan menyimpan story harianmu.\n\n"
             "Task: /add, /list, /pending, /done, /edit, /delete, /stats\n"
             "Story: /story <teks> — simpan momen hari ini\n"
+            "Ringkas story: /story ai [YYYY-MM-DD] — hal baik dan buruk/tantangan\n"
             "Arsip: /archive [tahun] [bulan]\n"
             "AI: /ask <pertanyaan>, /recap [YYYY-MM]\n"
             "Ketik /help untuk panduan lengkap."
@@ -64,7 +71,8 @@ class CommandHandlers:
             "/story &lt;teks&gt; — simpan story hari ini (maks. 3000 karakter)\n"
             "/story — lihat story hari ini; /story YYYY-MM-DD — lihat tanggal lain\n"
             "/story edit &lt;id&gt; &lt;teks&gt; — ubah story\n"
-            "/story delete &lt;id&gt; — hapus story\n\n"
+            "/story delete &lt;id&gt; — hapus story\n"
+            "/story ai [YYYY-MM-DD] — ringkas hal baik dan buruk/tantangan; data dikirim ke AI\n\n"
             "<b>Arsip</b>\n"
             "/archive [tahun] [bulan] — lihat arsip, misalnya /archive 2025 Okt\n\n"
             "<b>AI</b>\n"
@@ -291,6 +299,69 @@ class CommandHandlers:
         user_id = update.effective_user.id
         try:
             command = parse_story_command(list(context.args))
+            if command.action == "summarize":
+                story_date = command.story_date or self.stories.today()
+                today = self.stories.today()
+                if story_date > today:
+                    await update.message.reply_text(
+                        "Ringkasan untuk tanggal mendatang belum tersedia."
+                    )
+                    return
+                stories = self.stories.list(user_id, story_date)
+                if not stories:
+                    await update.message.reply_text(
+                        f"Belum ada story untuk {story_date.strftime('%d-%m-%Y')} "
+                        "yang bisa diringkas."
+                    )
+                    return
+                if not self.ask_limiter.allow(user_id, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS):
+                    await update.message.reply_text(
+                        f"Batas {ASK_RATE_LIMIT} permintaan AI per menit tercapai. Coba lagi nanti."
+                    )
+                    return
+                await update.message.reply_text(
+                    f"Saya akan mengirim story tanggal {story_date.strftime('%d-%m-%Y')} "
+                    "ke Groq untuk merangkum hal baik, hal buruk/tantangan, dan langkah berikutnya."
+                )
+                ai_started = time.perf_counter()
+                log_timing(
+                    "ai_start",
+                    date=story_date.isoformat(),
+                    story_count=len(stories),
+                )
+                try:
+                    answer = await asyncio.to_thread(
+                        summarize_daily_stories,
+                        story_date.isoformat(),
+                        stories,
+                    )
+                except GroqNotConfiguredError:
+                    log_timing(
+                        "ai_end",
+                        (time.perf_counter() - ai_started) * 1000,
+                        status="not_configured",
+                    )
+                    await update.message.reply_text("Fitur AI belum dikonfigurasi oleh admin.")
+                    return
+                except GroqServiceError:
+                    log_timing(
+                        "ai_end",
+                        (time.perf_counter() - ai_started) * 1000,
+                        status="error",
+                    )
+                    await update.message.reply_text(
+                        "Ringkasan AI sedang tidak tersedia. Coba lagi nanti."
+                    )
+                    return
+                log_timing(
+                    "ai_end",
+                    (time.perf_counter() - ai_started) * 1000,
+                    status="ok",
+                )
+                if len(answer) > 4000:
+                    answer = answer[:3990].rstrip() + "..."
+                await update.message.reply_text(answer)
+                return
             if command.action == "add":
                 story_date = self.stories.today()
                 story_id = self.stories.add(user_id, story_date, command.text)

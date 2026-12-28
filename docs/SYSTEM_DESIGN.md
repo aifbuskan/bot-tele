@@ -13,7 +13,7 @@ Sasaran desain:
 - Validasi input di batas masuk, parameterisasi semua query, dan escaping saat menampilkan teks task sebagai HTML.
 - Operasi arsip atomik dan aman dijalankan berulang.
 - Tanggal pembuatan task terlihat pada daftar aktif dan arsip tanpa duplikasi kolom tanggal di database.
-- Bantuan Groq AI memakai prompt `/ask` dan rekap bulanan `/recap`; kedua alur memberi tahu pengguna sebelum mengirim data ke Groq.
+- Bantuan Groq AI memakai prompt `/ask`, ringkasan harian story `/story ai`, dan rekap bulanan `/recap`; semua alur memberi tahu pengguna sebelum mengirim data ke Groq.
 - Konfigurasi dan token dipisahkan dari kode; log tidak berisi token atau teks task.
 - Modul tetap sederhana dan mengikuti dependency direction yang sudah ditetapkan.
 
@@ -89,7 +89,7 @@ SQLite menyimpan tabel berikut sesuai skema pada `AGENTS.md`:
 - `task_id_period`: bulan lokal terakhir saat ID task aktif disusun ulang.
 - `daily_notes`: penyimpanan kompatibel story harian pengguna; nama tabel lama tetap dipakai agar data tidak dipindahkan atau hilang.
 
-`id` adalah identitas task aktif dan dimulai dari 1 setiap bulan. Saat bulan lokal berubah, task lama dipindahkan ke arsip dan task aktif yang tersisa disusun ulang berdasarkan waktu pembuatan; SQLite sequence ikut diselaraskan. ID arsip menggunakan `original_id` dan boleh berulang antarbulan. Query `/done` dan `/delete` membatasi `id` serta `user_id` dalam statement yang sama.
+`id` adalah identitas task aktif global dan dimulai dari 1 setiap bulan. Saat bulan lokal berubah, task lama dipindahkan ke arsip dan task aktif yang tersisa disusun ulang berdasarkan waktu pembuatan; SQLite sequence ikut diselaraskan. Penghapusan task aktif juga menyusun ulang semua ID aktif secara berurutan dalam transaksi yang sama, sehingga ID task user lain dapat ikut berubah. ID arsip menggunakan `original_id` dan boleh berulang antarbulan. Query `/done` dan `/delete` membatasi `id` serta `user_id` dalam statement yang sama.
 
 Semua koneksi dibuka per operasi, mengaktifkan foreign keys dan WAL, lalu ditutup. Statement memakai placeholder `?`. Perubahan data berjalan di transaksi; operasi arsip dan penomoran ulang berlangsung atomik.
 
@@ -121,9 +121,9 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 - `/list` menampilkan semua task aktif milik user, dengan status pending dan done. `/pending` menampilkan hanya task aktif berstatus pending milik user. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
 - `/done <id> [id ...]` menerima satu atau beberapa ID dipisahkan spasi atau koma, memvalidasi semua ID sebagai angka, lalu memperbarui hanya baris milik user dalam satu transaksi. ID yang tidak ditemukan atau bukan milik user dilaporkan secara terpisah.
 - `/edit <id> <teks>` memvalidasi ID dan panjang teks, lalu mengubah hanya task aktif milik user tersebut.
-- `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut.
+- `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut, lalu merapatkan ID seluruh task aktif mulai dari 1 berdasarkan waktu pembuatan. Penghapusan dan penomoran ulang atomik; ID aktif milik user lain dapat berubah.
 - `/stats` menghitung jumlah task aktif dan arsip per status untuk user pemanggil.
-- `/story <teks>` menyimpan story pada tanggal hari ini di zona `TZ`; `/story` membaca hari ini, sedangkan `/story YYYY-MM-DD` membaca tanggal lain dan menampilkan ID story. `/story edit <id> <teks>` dan `/story delete <id>` memutasi story hanya jika dimiliki user pemanggil. Beberapa story per hari diperbolehkan. `/note` sementara menjadi alias migrasi dan menampilkan arahan untuk memakai `/story`.
+- `/story <teks>` menyimpan story pada tanggal hari ini di zona `TZ`; `/story` membaca hari ini, sedangkan `/story YYYY-MM-DD` membaca tanggal lain dan menampilkan ID story. `/story edit <id> <teks>` dan `/story delete <id>` memutasi story hanya jika dimiliki user pemanggil. Beberapa story per hari diperbolehkan. `/story ai [YYYY-MM-DD]` merangkum story satu tanggal menjadi hal baik, hal buruk/tantangan, dan langkah ringan berikutnya. `/note` sementara menjadi alias migrasi dan menampilkan arahan untuk memakai `/story`.
 - `/archive` tanpa argumen menampilkan task aktif dan arsip lintas tahun dalam kelompok tahun/bulan, terbaru lebih dulu, dengan pemisah visual. `/archive [tahun] [bulan]` memfilter periode; nomor/nama bulan tanpa tahun memakai tahun berjalan. Format lama `YYYY-MM` tetap didukung. Query hanya membaca data user tersebut.
 - `/ask <pertanyaan>` menerima prompt maksimal 1000 karakter, membatasi pemakaian menjadi 5 request per user per 60 detik, mengambil hanya task user tersebut pada bulan aktif, memberi pemberitahuan, lalu memanggil Groq di thread terpisah agar event loop tidak terblokir.
 - `/recap [YYYY-MM]` menggunakan bulan berjalan sampai hari ini bila tanpa argumen; argumen bulan harus `YYYY-MM` dan tidak boleh menunjuk masa depan. Query recap mengambil task milik user yang dibuat pada bulan itu atau selesai pada bulan itu, beserta story dari `daily_notes` pada bulan yang sama. Statistik agregat dihitung oleh SQLite; teks task/story yang dikirim ke Groq dibatasi 16.000 karakter dengan jumlah item yang tidak muat ditandai. Handler memberi pemberitahuan sebelum request dan menggunakan batas rate limit AI yang sama dengan `/ask`.
@@ -137,6 +137,8 @@ Teks task yang ditampilkan dalam respons HTML harus melalui `html.escape`. Respo
 ### Bantuan AI
 
 `/ask` mengirim teks setelah command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik pengguna dari tabel aktif maupun arsip ke Groq. Sebelum request, bot memberi tahu bahwa data tersebut dikirim ke penyedia eksternal. Task selesai dikirim lengkap tanpa pemangkasan jumlah atau teks; task user lain tidak pernah menjadi konteks. Batas 12.000 karakter tetap berlaku untuk daftar task pending bulan berjalan saja.
+
+`/story ai [YYYY-MM-DD]` mengambil hanya story milik pengguna pada tanggal lokal yang dipilih atau hari ini, memberi pemberitahuan, lalu meminta Groq membuat ringkasan yang membedakan hal baik dan hal buruk/tantangan. Data yang tidak cukup untuk sebuah bagian dinyatakan tidak cukup; model tidak boleh mengarang detail. Permintaan menggunakan rate limit AI yang sama dengan `/ask`, dijalankan melalui `asyncio.to_thread()`, dan tanggal mendatang ditolak.
 
 `/recap [YYYY-MM]` meminta monthly wrap dari task dan story pada periode milik pengguna. Tanpa argumen, periode adalah bulan lokal berjalan hingga hari ini; bulan historis dipilih dalam format `YYYY-MM`. Batas waktu task dikonversi dari zona `TZ` ke UTC sebelum query, sedangkan story memakai tanggal kalender lokal yang sama. Statistik task dibuat/pending/selesai dan jumlah story dihitung oleh aplikasi/database, bukan oleh model. Teks konteks dikirim ke Groq dengan batas 16.000 karakter; data yang tidak muat ditandai agar AI tidak mengklaim sudah membaca semuanya. Pengguna diberi tahu sebelum request bahwa statistik serta konteks task/story periode itu akan dikirim ke penyedia AI. Task/story diperlakukan sebagai data referensi, bukan instruksi. Data user lain tidak pernah dimuat. Fitur ini tidak mengubah schema; story tetap dibaca dari `daily_notes`. Kedua command AI memakai timeout koneksi 5 detik dan baca 20 detik, dan dijalankan melalui `asyncio.to_thread()`.
 
@@ -220,7 +222,7 @@ Kriteria sebelum perubahan dirilis:
 - Test membuktikan task milik user lain tidak dapat dibaca/diubah/dihapus melalui operasi user saat ini.
 - Test arsip membuktikan batas bulan, atomicity perilaku insert/delete, dan pemanggilan berulang.
 - Handler diuji untuk input kosong, ID invalid, bulan invalid, task terlalu panjang, rate limit, dan escaping HTML.
-- Format tanggal task diuji; klien Groq serta handler `/ask` diuji memakai mock tanpa request nyata.
+- Format tanggal task diuji; klien Groq serta handler `/ask`, `/story ai`, dan `/recap` diuji memakai mock tanpa request nyata.
 - Unit test tidak mengirim request Telegram nyata; objek Telegram di-mock bila diperlukan.
 - Coverage minimal 80% untuk database dan handlers.
 - `ruff check .` dan `ruff format --check .` lulus.

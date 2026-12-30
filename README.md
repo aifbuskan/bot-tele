@@ -10,14 +10,14 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 - `/start`, `/help`
 - `/add <teks>[, <teks>, ...] [--due YYYY-MM-DD]`, `/list`, `/pending`, `/done <id> [id ...]`, `/edit <id> <teks>`, `/delete <id>`
 - `/stats` untuk ringkasan task aktif dan arsip
-- `/story <teks>` menyimpan story hari ini; `/story` membaca hari ini, `/story YYYY-MM-DD` membaca tanggal tertentu, `/story edit <id> <teks>` mengubah, `/story delete <id>` menghapus, dan `/story ai [YYYY-MM-DD]` merangkum hal baik serta buruk/tantangan melalui Groq
+- `/story <teks>` menyimpan story hari ini; `/story` membaca hari ini, `/story YYYY-MM-DD`, `/story YYYY-MM`, atau `/story YYYY` membaca sesuai hari/bulan/tahun, `/story edit <id> <teks>` mengubah, `/story delete <id>` menghapus, dan `/story ai [YYYY | YYYY-MM | YYYY-MM-DD]` merangkum melalui Groq
 - `/note` tersedia sementara sebagai alias kompatibilitas dan mengarahkan pengguna ke `/story`
 - `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
 - `/pending` menampilkan hanya task aktif berstatus pending milik user
-- `/archive [tahun] [bulan]` untuk semua arsip tahun ini, bulan tertentu, atau tahun kustom
+- `/archive [YYYY]`, `/archive YYYY-MM`, `/archive YYYY bulan`, atau `/archive Mar` untuk memilih seluruh tahun atau satu bulan; nama/singkatan bulan berdiri sendiri memakai tahun berjalan
 - Tanggal pembuatan task pada `/list` dan `/archive`
 - `/ask <pertanyaan>` untuk bantuan Groq AI
-- `/recap [YYYY-MM]` untuk rekap bulanan AI dari task dan story (default bulan berjalan)
+- `/recap [YYYY]`, `/recap [YYYY-MM]`, atau nama/singkatan bulan untuk rekap tahunan/bulanan AI; nama bulan berdiri sendiri memakai tahun berjalan
 - Isolasi task per user Telegram
 - Retry Telegram untuk `/add` tidak membuat task duplikat
 - ID task aktif dimulai dari `#1` setiap bulan dan dirapatkan kembali setelah task dihapus
@@ -27,13 +27,13 @@ Contoh `/add task1, task2, task3` menambahkan tiga task sekaligus. Maksimal 10 t
 Tambahkan `--due YYYY-MM-DD` di akhir command untuk menetapkan tenggat yang sama pada semua task, misalnya `/add laporan, rapat --due 2026-12-10`. Tenggat ditampilkan di `/list` dan tetap terbawa ke arsip.
 Setelah task dihapus, ID task aktif disusun ulang berurutan mulai dari `#1`; karena ID unik secara global, ID task pengguna lain juga dapat berubah.
 
-`/archive` tanpa argumen menampilkan semua tahun, dipisah per tahun dan bulan dengan tahun terbaru lebih dulu. `/archive 2026` memfilter tahun 2026; `/archive 3` atau `/archive Mar` memilih bulan Maret tahun berjalan; `/archive 2025 Okt` memilih Oktober 2025. Nama bulan Indonesia dan Inggris, singkatan, nomor bulan, serta format lama `YYYY-MM` didukung.
+`/archive` tanpa argumen menampilkan semua tahun, dipisah per tahun dan bulan dengan tahun terbaru lebih dulu. Input tahun seperti `/archive 2026` menampilkan seluruh isi tahun itu. Bulan dapat disertai tahun, misalnya `/archive 2026-03` atau `/archive 2025 Okt`. Nama atau singkatan bulan tanpa tahun, seperti `/archive Mar` atau `/archive Maret`, memakai tahun berjalan. Format lama `YYYY-MM` tetap didukung.
 
 `/ask` mengirim prompt, maksimal 30 task pending bulan berjalan, dan semua task selesai pengguna (termasuk arsip) ke Groq agar saran lebih relevan. Bot memberi tahu sebelum mengirim; data pengguna lain tidak disertakan.
 
-`/story ai [YYYY-MM-DD]` merangkum seluruh story milikmu pada satu tanggal, membedakan hal baik dan hal buruk/tantangan, serta memberi satu langkah ringan berikutnya. Tanpa tanggal, story hari ini dirangkum. Bot memberi tahu sebelum story dikirim ke Groq dan menggunakan batas rate limit AI yang sama dengan `/ask`; tanggal mendatang ditolak.
+`/story` mendukung pembacaan harian `YYYY-MM-DD`, bulanan `YYYY-MM`, tahunan `YYYY`, serta nama/singkatan bulan yang memakai tahun berjalan. `/story ai [YYYY-MM-DD]`, `/story ai YYYY-MM`, atau `/story ai YYYY` merangkum seluruh story pada periode tersebut, membedakan hal baik dan hal buruk/tantangan, serta memberi satu langkah ringan berikutnya. Tanpa tanggal, story hari ini dirangkum. Bot memberi tahu sebelum story dikirim ke Groq dan menggunakan batas rate limit AI yang sama dengan `/ask`; periode mendatang ditolak.
 
-`/recap` membuat rekap bergaya monthly wrap dari task dan story milikmu pada bulan berjalan sampai hari ini. Gunakan `/recap 2026-03` untuk bulan lain yang sudah berlalu. Task dihitung mengikuti batas bulan zona `TZ`; rekap mencakup task yang dibuat pada bulan tersebut dan task yang selesai pada bulan tersebut, termasuk task yang dibuat sebelumnya. Statistik dihitung dari seluruh data; teks konteks AI dibatasi 16.000 karakter. Sebelum request, bot memberi tahu bahwa statistik dan konteks task/story dikirim ke Groq. Batas penggunaannya mengikuti rate limit AI `/ask`. Fitur tidak mengubah schema; data story tetap berada di `daily_notes`.
+`/recap` membuat rekap tahunan atau bulanan dari task dan story milikmu. Tanpa argumen memakai bulan berjalan sampai hari ini; `/recap YYYY-MM` atau nama/singkatan bulan memilih satu bulan pada tahun yang ditentukan/berjalan, dan `/recap YYYY` memilih seluruh tahun. Task dihitung mengikuti batas kalender zona `TZ`; rekap mencakup task yang dibuat pada periode tersebut dan task yang selesai pada periode tersebut, termasuk task yang dibuat sebelumnya. Statistik dihitung dari seluruh data; teks konteks AI dibatasi 16.000 karakter. Sebelum request, bot memberi tahu bahwa statistik dan konteks task/story dikirim ke Groq. Batas penggunaannya mengikuti rate limit AI `/ask`. Fitur tidak mengubah schema; data story tetap berada di `daily_notes`.
 
 ## Dashboard API
 

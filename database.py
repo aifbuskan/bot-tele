@@ -542,6 +542,23 @@ def db_list_stories(
     return db_list_daily_notes(user_id, story_date, db_path)
 
 
+def db_list_stories_period(
+    user_id: int,
+    start_date: str,
+    end_date: str,
+    db_path: Path | str = DB_PATH,
+) -> list[dict[str, Any]]:
+    """Ambil seluruh story milik user dalam rentang tanggal [start, end)."""
+    with db_connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, note_date, note_text, created_at FROM daily_notes "
+            "WHERE user_id = ? AND note_date >= ? AND note_date < ? "
+            "ORDER BY note_date, id",
+            (user_id, start_date, end_date),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 def db_edit_story(
     user_id: int, story_id: int, story_text: str, db_path: Path | str = DB_PATH
 ) -> bool:

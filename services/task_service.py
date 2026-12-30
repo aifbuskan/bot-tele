@@ -81,13 +81,18 @@ class TaskService:
         return db_get_task_stats(user_id, *self._path_args())
 
     def monthly_recap_data(self, user_id: int, month: str, today: date) -> dict[str, Any]:
-        """Return monthly task and story context for one user in the configured timezone."""
-        first_day = date.fromisoformat(f"{month}-01")
-        if first_day.month == 12:
-            next_month = date(first_day.year + 1, 1, 1)
+        """Return task and story context for one user in a YYYY or YYYY-MM period."""
+        if len(month) == 4:
+            first_day = date(int(month), 1, 1)
+            next_period = date(int(month) + 1, 1, 1) if int(month) < 9999 else date.max
+            end_day = today + timedelta(days=1) if int(month) == today.year else next_period
         else:
-            next_month = date(first_day.year, first_day.month + 1, 1)
-        end_day = today + timedelta(days=1) if month == today.strftime("%Y-%m") else next_month
+            first_day = date.fromisoformat(f"{month}-01")
+            if first_day.month == 12:
+                next_period = date(first_day.year + 1, 1, 1)
+            else:
+                next_period = date(first_day.year, first_day.month + 1, 1)
+            end_day = today + timedelta(days=1) if month == today.strftime("%Y-%m") else next_period
         local_zone = ZoneInfo(TZ)
         start_utc = datetime.combine(first_day, time.min, tzinfo=local_zone).astimezone(
             timezone.utc

@@ -52,6 +52,7 @@ class StoryCommand:
     action: str
     story_id: int | None = None
     story_date: date | None = None
+    story_period: str | None = None
     text: str = ""
 
 
@@ -62,22 +63,52 @@ def parse_task_id(text: str) -> int | None:
 
 
 def parse_recap_month(args: list[str], today: date) -> str:
-    """Parse an optional YYYY-MM for a recap, defaulting to the current month."""
+    """Parse an optional year/month recap period, defaulting to the current month."""
     if not args:
         return today.strftime("%Y-%m")
-    if len(args) != 1 or not re.fullmatch(r"\d{4}-\d{2}", args[0]):
-        raise ValueError("Gunakan /recap [YYYY-MM], contoh: /recap 2026-03.")
-    try:
-        requested = date.fromisoformat(f"{args[0]}-01")
-    except ValueError as exc:
-        raise ValueError("Bulan tidak valid. Gunakan format YYYY-MM.") from exc
-    if requested > today.replace(day=1):
-        raise ValueError("Rekap bulan mendatang belum tersedia.")
-    return requested.strftime("%Y-%m")
+    if len(args) != 1:
+        raise ValueError("Gunakan /recap [YYYY] atau /recap [YYYY-MM].")
+
+    value = args[0].strip()
+    if re.fullmatch(r"\d{4}", value):
+        year = int(value)
+        if not 1 <= year <= 9999:
+            raise ValueError("Tahun tidak valid.")
+        if year > today.year:
+            raise ValueError("Rekap tahun mendatang belum tersedia.")
+        return value
+
+    if re.fullmatch(r"\d{4}-\d{2}", value):
+        try:
+            requested = date.fromisoformat(f"{value}-01")
+        except ValueError as exc:
+            raise ValueError("Bulan tidak valid. Gunakan format YYYY-MM.") from exc
+        if requested > today.replace(day=1):
+            raise ValueError("Rekap bulan mendatang belum tersedia.")
+        return requested.strftime("%Y-%m")
+
+    normalized = value.lower().replace(".", "")
+    month = ARCHIVE_MONTHS.get(normalized)
+    if month is not None:
+        requested = date(today.year, month, 1)
+        if requested > today.replace(day=1):
+            raise ValueError("Rekap bulan mendatang belum tersedia.")
+        return requested.strftime("%Y-%m")
+
+    if value.isdigit():
+        month = int(value)
+        if 1 <= month <= 12:
+            requested = date(today.year, month, 1)
+            if requested > today.replace(day=1):
+                raise ValueError("Rekap bulan mendatang belum tersedia.")
+            return requested.strftime("%Y-%m")
+
+    raise ValueError("Gunakan /recap [YYYY], /recap [YYYY-MM], atau nama/nomor bulan.")
 
 
-def parse_story_command(args: list[str]) -> StoryCommand:
+def parse_story_command(args: list[str], default_year: int | None = None) -> StoryCommand:
     """Parse /story arguments without Telegram or database dependencies."""
+    default_year = default_year or date.today().year
     text = " ".join(args).strip()
     if not text:
         return StoryCommand("read_today")
@@ -88,12 +119,29 @@ def parse_story_command(args: list[str]) -> StoryCommand:
         if len(parts) == 1:
             return StoryCommand("summarize")
         if len(parts) != 2:
-            raise ValueError("Gunakan: /story ai [YYYY-MM-DD]")
-        try:
-            story_date = date.fromisoformat(parts[1])
-        except ValueError as exc:
-            raise ValueError("Tanggal tidak valid. Gunakan format YYYY-MM-DD.") from exc
-        return StoryCommand("summarize", story_date=story_date)
+            raise ValueError("Gunakan: /story ai [YYYY | YYYY-MM | YYYY-MM-DD]")
+        period = parts[1]
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
+            try:
+                story_date = date.fromisoformat(period)
+            except ValueError as exc:
+                raise ValueError("Tanggal tidak valid. Gunakan format YYYY-MM-DD.") from exc
+            return StoryCommand("summarize", story_date=story_date)
+        if re.fullmatch(r"\d{4}-\d{2}", period):
+            try:
+                date.fromisoformat(f"{period}-01")
+            except ValueError as exc:
+                raise ValueError("Bulan tidak valid. Gunakan format YYYY-MM.") from exc
+            return StoryCommand("summarize", story_period=period)
+        if re.fullmatch(r"\d{4}", period):
+            year = int(period)
+            if not 1 <= year <= 9999:
+                raise ValueError("Tahun tidak valid.")
+            return StoryCommand("summarize", story_period=period)
+        month = ARCHIVE_MONTHS.get(period.lower().replace(".", ""))
+        if month is not None:
+            return StoryCommand("summarize", story_period=f"{default_year:04d}-{month:02d}")
+        raise ValueError("Gunakan: /story ai [YYYY | YYYY-MM | YYYY-MM-DD | nama bulan]")
 
     if action in {"edit", "delete"}:
         if len(parts) < 2:
@@ -118,6 +166,24 @@ def parse_story_command(args: list[str]) -> StoryCommand:
         except ValueError as exc:
             raise ValueError("Tanggal tidak valid. Gunakan format YYYY-MM-DD.") from exc
         return StoryCommand("read_date", story_date=story_date)
+
+    if re.fullmatch(r"\d{4}-\d{2}", text):
+        try:
+            date.fromisoformat(f"{text}-01")
+        except ValueError as exc:
+            raise ValueError("Bulan tidak valid. Gunakan format YYYY-MM.") from exc
+        return StoryCommand("read_month", story_period=text)
+
+    if re.fullmatch(r"\d{4}", text):
+        year = int(text)
+        if not 1 <= year <= 9999:
+            raise ValueError("Tahun tidak valid.")
+        return StoryCommand("read_year", story_period=text)
+
+    normalized_text = text.lower().replace(".", "")
+    month = ARCHIVE_MONTHS.get(normalized_text)
+    if month is not None:
+        return StoryCommand("read_month", story_period=f"{default_year:04d}-{month:02d}")
 
     if not text:
         raise ValueError("Teks story tidak boleh kosong.")
@@ -147,11 +213,10 @@ def parse_archive_period(text: str, default_year: int) -> tuple[int, int | None]
                 return value, None
             if 1 <= value <= 12:
                 return default_year, value
-            raise ValueError("Bulan harus antara 1 dan 12, atau masukkan tahun 4 digit")
-        month = ARCHIVE_MONTHS.get(part)
-        if month is None:
-            raise ValueError("Gunakan /archive [tahun] [nomor/nama bulan]")
-        return default_year, month
+            raise ValueError("Bulan harus antara 1 dan 12")
+        if part in ARCHIVE_MONTHS:
+            return default_year, ARCHIVE_MONTHS[part]
+        raise ValueError("Gunakan /archive [tahun] [nomor/nama bulan]")
 
     if len(parts) == 2 and parts[0].isdigit():
         year = int(parts[0])

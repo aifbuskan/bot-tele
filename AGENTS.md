@@ -137,10 +137,10 @@ Aturan:
 | `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
 | `/delete` | `<id>` | Hapus task milik user dan rapatkan kembali ID task aktif |
 | `/stats` | — | Ringkasan task aktif dan arsip |
-| `/story` | `[teks atau YYYY-MM-DD]`, `edit <id> <teks>`, `delete <id>`, `ai [YYYY-MM-DD]` | Tambah, tampilkan, ubah, hapus, atau ringkas story milik user |
-| `/archive` | `[tahun] [bulan]` | Tanpa argumen tampilkan semua arsip dikelompokkan per tahun dan bulan; filter tahun/bulan opsional |
+| `/story` | `[teks atau YYYY-MM-DD/YYYY-MM/YYYY]`, `edit <id> <teks>`, `delete <id>`, `ai [YYYY-MM-DD/YYYY-MM/YYYY]` | Tambah, tampilkan hari/bulan/tahun, ubah, hapus, atau ringkas story milik user |
+| `/archive` | `[YYYY] [bulan]` | Tanpa argumen tampilkan semua arsip dikelompokkan per tahun dan bulan; tahun mengambil seluruh isinya; bulan harus disertai tahun |
 | `/ask` | pertanyaan | Minta bantuan Groq AI menggunakan prompt yang dikirim pengguna |
-| `/recap` | `[YYYY-MM]` | Buat rekap bulanan AI dari task dan story milik pengguna; tanpa argumen memakai bulan berjalan hingga hari ini |
+| `/recap` | `[YYYY] [atau YYYY-MM]` | Buat rekap tahunan atau bulanan AI dari task dan story milik pengguna; tanpa argumen memakai bulan berjalan hingga hari ini |
 
 Aturan tambahan:
 - `/list` kosong: `Belum ada task. Tambah dengan /add <teks>`.
@@ -153,13 +153,13 @@ Aturan tambahan:
 - `/edit <id> <teks>` hanya mengubah task aktif milik user; teks maksimal 500 karakter.
 - `/stats` menghitung task pending/selesai yang aktif dan diarsipkan milik user.
 - `/story <teks>` menyimpan story pada tanggal lokal hari ini berdasarkan `TZ`; beberapa story per hari didukung. `/story` menampilkan story hari ini dan `/story YYYY-MM-DD` menampilkan tanggal tertentu dengan ID story. `/story edit <id> <teks>` mengubah story dan `/story delete <id>` menghapusnya; semua operasi membatasi `user_id`. Teks story wajib berisi teks dan maksimal 3000 karakter. `/note` tersedia sementara sebagai alias yang mengarahkan pengguna ke `/story`.
-- `/story ai [YYYY-MM-DD]` merangkum seluruh story milik user pada satu tanggal lokal, membedakan hal baik dan hal buruk/tantangan, serta memberi langkah ringan berikutnya. Tanpa tanggal memakai hari ini; tanggal mendatang ditolak. Sebelum request, beri tahu bahwa story dikirim ke Groq dan gunakan batas rate-limit AI `/ask`.
+- `/story` mendukung pembacaan harian `YYYY-MM-DD`, bulanan `YYYY-MM`, tahunan `YYYY`, serta nama/singkatan bulan berdiri sendiri yang memakai tahun berjalan. `/story ai [YYYY-MM-DD]`, `/story ai YYYY-MM`, atau `/story ai YYYY` merangkum seluruh story pada periode tersebut, membedakan hal baik dan hal buruk/tantangan, serta memberi langkah ringan berikutnya. Tanpa tanggal memakai hari ini; periode mendatang ditolak. Sebelum request, beri tahu bahwa story dikirim ke Groq dan gunakan batas rate-limit AI `/ask`.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
 - `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
-- `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; `/archive 3` atau `/archive Mar` memilih bulan pada tahun berjalan; `/archive 2025 Okt` memilih bulan Oktober 2025. `/archive 2026` memilih semua arsip tahun 2026. Format lama `YYYY-MM` tetap diterima.
+- `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; input tahun memilih seluruh arsip tahun tersebut. Bulan dapat disertai tahun, seperti `/archive 2025 Okt` atau `/archive 2025-10`; nama/singkatan bulan berdiri sendiri, seperti `/archive Mar`, memakai tahun berjalan. Format lama `YYYY-MM` tetap diterima.
 - `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
 - `/ask` mengirim prompt command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik user dari tabel aktif maupun arsip ke Groq; task selesai tidak boleh dipangkas berdasarkan jumlah atau panjang teks. Beri tahu user sebelum request dikirim.
-- `/recap [YYYY-MM]` memakai bulan berjalan hingga hari ini sebagai default; bulan historis dapat dipilih dengan format `YYYY-MM`, bulan mendatang/invalid ditolak. Rekap mencakup task yang dibuat pada bulan itu, task yang selesai pada bulan itu (termasuk yang dibuat lebih awal), serta seluruh story bulan tersebut milik user. Statistik dihitung akurat di database; teks konteks AI dibatasi 16.000 karakter dan data yang tidak muat ditandai ke model. Beri tahu pengguna bahwa statistik dan konteks task/story dikirim ke Groq sebelum request. Rekap menggunakan batas rate-limit AI yang sama dengan `/ask`.
+- `/recap [YYYY]`, `/recap [YYYY-MM]`, atau nama/singkatan bulan memilih periode tahunan/bulanan; tanpa argumen memakai bulan berjalan hingga hari ini. Nama atau singkatan bulan berdiri sendiri memakai tahun berjalan. Tahun/bulan mendatang atau format invalid ditolak. Rekap mencakup task yang dibuat pada periode itu, task yang selesai pada periode itu (termasuk yang dibuat lebih awal), serta seluruh story periode tersebut milik user. Statistik dihitung akurat di database; teks konteks AI dibatasi 16.000 karakter dan data yang tidak muat ditandai ke model. Beri tahu pengguna bahwa statistik dan konteks task/story dikirim ke Groq sebelum request. Rekap menggunakan batas rate-limit AI yang sama dengan `/ask`.
 - Request Groq harus memakai timeout dan tidak boleh memblokir event loop handler.
 - Gunakan HTML escape untuk input user bila memakai mode HTML.
 - Pesan non-command: `Gunakan /help untuk melihat daftar command.`
@@ -453,3 +453,14 @@ Perubahan berikut tidak boleh dilakukan diam-diam:
 - Polling Telegram di produksi.
 
 Fitur baru harus mempertahankan batasan satu Flask app, satu SQLite, dan satu scheduled task harian.
+
+<!-- antislop:start -->
+## antislop
+For UI, copy, people, mobile layout, code comments, or a pixel clone from a reference, read these installed skill files directly (use these paths even if a same-named global skill exists):
+- Core filter, UI, copy, or code comments: `antislop`: `.agents/skills/antislop/SKILL.md`
+- Code comments: `antislop-code`: `.agents/skills/antislop-code/SKILL.md`
+Before starting UI, web, copy, or code comment work, follow the core's "Two Usage Modes" section in strict order: explicit session instruction first, then global preference, then ask. A session instruction always wins. For a resolved mode, say `antislop active: <mode> (session override).` or `antislop active: <mode> (global preference).` once before presenting findings or making edits, using the actual mode and source. Acknowledging the user's request without naming the source does not replace this notice. For a task with no UI, copy, interface, or comment surface, do not load or apply antislop and do not ask the mode question.
+Only an explicit choice of antislop during or after selects a session mode. A request to review, audit, or avoid file edits does not select a mode; read the global preference in that case. Another skill's mode does not select antislop's mode.
+If the mode is unresolved, ask during/after and end the response; wait for the answer before any UI review, planning, or concept. For read-only tasks, put the active-mode notice only at the start of the final answer, never in progress messages. For editing tasks, announce before the first edit and omit it from the final answer.
+To update antislop later: `npx antislop-ai --update`, or run `npx antislop-ai` and pick Overwrite them.
+<!-- antislop:end -->

@@ -50,8 +50,8 @@ class CommandHandlers:
             "Halo! Saya siap membantu mengatur task dan menyimpan story harianmu.\n\n"
             "Task: /add, /list, /pending, /done, /edit, /delete, /stats\n"
             "Story: /story <teks> — simpan momen hari ini\n"
-            "Ringkas story: /story ai [YYYY-MM-DD] — hal baik dan buruk/tantangan\n"
-            "Arsip: /archive [tahun] [bulan]\n"
+            "Ringkas story: /story ai [YYYY | YYYY-MM | YYYY-MM-DD]\n"
+            "Arsip: /archive [YYYY] | [YYYY-MM] | [bulan/nama bulan]\n"
             "AI: /ask <pertanyaan>, /recap [YYYY-MM]\n"
             "Ketik /help untuk panduan lengkap."
         )
@@ -69,16 +69,17 @@ class CommandHandlers:
             "/stats — lihat ringkasan task\n\n"
             "<b>Story</b>\n"
             "/story &lt;teks&gt; — simpan story hari ini (maks. 3000 karakter)\n"
-            "/story — lihat story hari ini; /story YYYY-MM-DD — lihat tanggal lain\n"
+            "/story — hari ini; /story YYYY-MM-DD; /story YYYY-MM; /story YYYY; /story Mar\n"
             "/story edit &lt;id&gt; &lt;teks&gt; — ubah story\n"
             "/story delete &lt;id&gt; — hapus story\n"
-            "/story ai [YYYY-MM-DD] — ringkas hal baik dan buruk/tantangan; data dikirim ke AI\n\n"
+            "/story ai [YYYY | YYYY-MM | YYYY-MM-DD | nama bulan] — ringkas; data dikirim ke AI\n\n"
             "<b>Arsip</b>\n"
-            "/archive [tahun] [bulan] — lihat arsip, misalnya /archive 2025 Okt\n\n"
+            "/archive [YYYY] — satu tahun; /archive YYYY-MM atau YYYY bulan\n"
+            "/archive Mar — bulan pada tahun berjalan\n\n"
             "<b>AI</b>\n"
             "/ask &lt;pertanyaan&gt; — minta saran AI; prompt dan task terkait\n"
             "dikirim ke penyedia AI\n"
-            "/recap [YYYY-MM] — rekap bulanan AI dari task dan story; data dikirim\n"
+            "/recap [YYYY] — tahunan; /recap [YYYY-MM] atau /recap Mar — bulanan; data dikirim\n"
             "ke penyedia AI. Contoh: /recap 2026-03\n\n"
             "<b>Info</b>\n"
             "/start — mulai menggunakan bot\n"
@@ -298,20 +299,47 @@ class CommandHandlers:
         """Create, read, edit, or delete a user's dated stories."""
         user_id = update.effective_user.id
         try:
-            command = parse_story_command(list(context.args))
+            command = parse_story_command(
+                list(context.args), default_year=self.stories.today().year
+            )
             if command.action == "summarize":
-                story_date = command.story_date or self.stories.today()
                 today = self.stories.today()
-                if story_date > today:
-                    await update.message.reply_text(
-                        "Ringkasan untuk tanggal mendatang belum tersedia."
-                    )
-                    return
-                stories = self.stories.list(user_id, story_date)
+                if command.story_date is not None:
+                    story_date = command.story_date
+                    if story_date > today:
+                        await update.message.reply_text(
+                            "Ringkasan untuk tanggal mendatang belum tersedia."
+                        )
+                        return
+                    stories = self.stories.list(user_id, story_date)
+                    period_label = story_date.strftime("%d-%m-%Y")
+                elif command.story_period is not None:
+                    period = command.story_period
+                    if len(period) == 4:
+                        if int(period) > today.year:
+                            await update.message.reply_text(
+                                "Ringkasan untuk tahun mendatang belum tersedia."
+                            )
+                            return
+                        period_label = period
+                    else:
+                        period_start = date.fromisoformat(f"{period}-01")
+                        if period_start > today.replace(day=1):
+                            await update.message.reply_text(
+                                "Ringkasan untuk bulan mendatang belum tersedia."
+                            )
+                            return
+                        period_label = (
+                            f"{ARCHIVE_MONTH_NAMES[period_start.month - 1]} {period_start.year}"
+                        )
+                    stories = self.stories.list_period(user_id, period)
+                else:
+                    story_date = today
+                    period_label = story_date.strftime("%d-%m-%Y")
+                    stories = self.stories.list(user_id, story_date)
                 if not stories:
                     await update.message.reply_text(
-                        f"Belum ada story untuk {story_date.strftime('%d-%m-%Y')} "
-                        "yang bisa diringkas."
+                        f"Belum ada story untuk {period_label} yang bisa diringkas."
                     )
                     return
                 if not self.ask_limiter.allow(user_id, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS):
@@ -320,19 +348,28 @@ class CommandHandlers:
                     )
                     return
                 await update.message.reply_text(
-                    f"Saya akan mengirim story tanggal {story_date.strftime('%d-%m-%Y')} "
+                    f"Saya akan mengirim story periode {period_label} "
                     "ke Groq untuk merangkum hal baik, hal buruk/tantangan, dan langkah berikutnya."
                 )
                 ai_started = time.perf_counter()
                 log_timing(
                     "ai_start",
-                    date=story_date.isoformat(),
+                    date=period_label,
                     story_count=len(stories),
                 )
                 try:
+                    ai_period = (
+                        command.story_date.isoformat()
+                        if command.story_date is not None
+                        else (
+                            today.isoformat()
+                            if command.action == "summarize" and command.story_period is None
+                            else period_label
+                        )
+                    )
                     answer = await asyncio.to_thread(
                         summarize_daily_stories,
-                        story_date.isoformat(),
+                        ai_period,
                         stories,
                     )
                 except GroqNotConfiguredError:
@@ -386,19 +423,32 @@ class CommandHandlers:
                 await update.message.reply_text(f"🗑️ Story #{command.story_id} dihapus.")
                 return
 
-            story_date = command.story_date or self.stories.today()
-            stories = self.stories.list(user_id, story_date)
-            if not stories:
-                date_label = (
-                    "hari ini"
-                    if command.action == "read_today"
-                    else story_date.strftime("%d-%m-%Y")
+            if command.action == "read_year":
+                stories = self.stories.list_period(user_id, command.story_period or "")
+                title = f"📖 STORY · TAHUN {command.story_period}"
+            elif command.action == "read_month":
+                stories = self.stories.list_period(user_id, command.story_period or "")
+                month_period = date.fromisoformat(f"{command.story_period}-01")
+                title = (
+                    f"📖 STORY · {ARCHIVE_MONTH_NAMES[month_period.month - 1]} {month_period.year}"
                 )
+            else:
+                story_date = command.story_date or self.stories.today()
+                stories = self.stories.list(user_id, story_date)
+                title = f"📖 STORY · {story_date.strftime('%d-%m-%Y')}"
+            if not stories:
+                if command.action == "read_today":
+                    date_label = "hari ini"
+                elif command.action == "read_year":
+                    date_label = f"tahun {command.story_period}"
+                elif command.action == "read_month":
+                    date_label = title.removeprefix("📖 STORY · ").lower()
+                else:
+                    date_label = (command.story_date or self.stories.today()).strftime("%d-%m-%Y")
                 await update.message.reply_text(
                     f"Belum ada story untuk {date_label}. Tulis dengan /story <teks>."
                 )
                 return
-            title = f"📖 STORY · {story_date.strftime('%d-%m-%Y')}"
             lines = [f"📖 #{story['id']} · {story['note_text']}" for story in reversed(stories)]
             for message in _chunk_message_lines(title, lines):
                 await update.message.reply_text(message)
@@ -543,8 +593,8 @@ class CommandHandlers:
         stats = recap["stats"]
         if not recap["tasks"] and not recap["stories"]:
             await update.message.reply_text(
-                f"Belum ada data task atau story untuk {month}. "
-                "Tambahkan task atau story, lalu coba lagi dengan /recap YYYY-MM."
+                f"Belum ada data task atau story untuk periode {month}. "
+                "Tambahkan task atau story, lalu coba lagi dengan /recap YYYY atau /recap YYYY-MM."
             )
             return
 
@@ -554,7 +604,9 @@ class CommandHandlers:
             )
             return
 
-        month_label = f"{ARCHIVE_MONTH_NAMES[int(month[-2:]) - 1]} {month[:4]}"
+        month_label = (
+            month if len(month) == 4 else f"{ARCHIVE_MONTH_NAMES[int(month[-2:]) - 1]} {month[:4]}"
+        )
         await update.message.reply_text(
             f"Saya akan mengirim statistik dan data task/story bulan {month_label} ke Groq "
             "untuk membuat rekap. Teks konteks dibatasi agar permintaan tetap ringkas; "

@@ -117,8 +117,8 @@ def create_monthly_recap(
     }
     return _request_groq(
         system_prompt=(
-            "Kamu membuat rekap bulanan personal yang hangat dan terasa seperti "
-            "monthly wrap. Tulis bahasa Indonesia, ringkas, empatik, dan tidak "
+            "Kamu membuat rekap tahunan atau bulanan personal yang hangat dan terasa seperti "
+            "monthly/yearly wrap. Tulis bahasa Indonesia, ringkas, empatik, dan tidak "
             "menghakimi. Susun teks polos yang rapi untuk chat: satu kalimat pembuka, "
             "kemudian 2-4 judul singkat, poin-poin ringkas, dan satu langkah ringan "
             "untuk bulan berikutnya. Hindari tabel, blok kode, dan emoji berlebihan. "

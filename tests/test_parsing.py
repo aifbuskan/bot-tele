@@ -26,15 +26,18 @@ def test_task_id_accepts_number():
     assert parse_task_id(" 42 ") == 42
 
 
-def test_recap_month_defaults_to_current_month_and_accepts_explicit_month():
+def test_recap_period_defaults_to_current_month_and_accepts_year_or_month():
     current_date = date(2026, 12, 27)
     assert parse_recap_month([], current_date) == "2026-12"
+    assert parse_recap_month(["2026"], current_date) == "2026"
     assert parse_recap_month(["2026-03"], current_date) == "2026-03"
+    assert parse_recap_month(["Mar"], current_date) == "2026-03"
+    assert parse_recap_month(["Maret"], current_date) == "2026-03"
 
 
 @pytest.mark.parametrize(
     "args",
-    [["2026-13"], ["2026-02-01"], ["2027-01"], ["march"], ["2026-03", "extra"]],
+    [["2026-13"], ["2026-02-01"], ["2027-01"], ["2027"], ["2026-03", "extra"]],
 )
 def test_recap_month_rejects_invalid_or_future_month(args):
     with pytest.raises(ValueError):
@@ -59,6 +62,23 @@ def test_story_parser_rejects_invalid_ai_summary_arguments():
         parse_story_command(["ai", "2026-02-30"])
     with pytest.raises(ValueError, match="Gunakan: /story ai"):
         parse_story_command(["ai", "2026-12-03", "extra"])
+
+
+def test_story_parser_accepts_standalone_month_name_for_default_year():
+    command = parse_story_command(["Mar"], default_year=2026)
+    assert command.action == "read_month"
+    assert command.story_period == "2026-03"
+    ai_command = parse_story_command(["ai", "Maret"], default_year=2026)
+    assert ai_command.action == "summarize"
+    assert ai_command.story_period == "2026-03"
+
+
+def test_story_parser_reads_year_and_month_periods():
+    assert parse_story_command(["2026"]).action == "read_year"
+    assert parse_story_command(["2026"]).story_period == "2026"
+    assert parse_story_command(["2026-03"]).action == "read_month"
+    assert parse_story_command(["2026-03"]).story_period == "2026-03"
+    assert parse_story_command(["xyz"]).action == "add"
 
 
 def test_story_parser_reads_valid_date_and_rejects_invalid_date():
@@ -102,6 +122,7 @@ def test_task_date_formats_day_month_and_year():
     ("text", "expected"),
     [
         ("", (2026, None)),
+        ("2026", (2026, None)),
         ("3", (2026, 3)),
         ("Mar", (2026, 3)),
         ("Maret", (2026, 3)),

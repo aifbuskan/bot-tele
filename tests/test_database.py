@@ -175,6 +175,20 @@ def test_crud_and_user_isolation(tmp_path):
     assert db_list_tasks(10, db_path=db_path) == []
 
 
+def test_marking_done_again_preserves_original_completion_time(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    task_id = db_add_task(10, "Selesaikan laporan", db_path)
+    assert db_done_task(10, task_id, db_path)
+    first_done_at = "2024-01-02 03:04:05"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE tasks SET done_at = ? WHERE id = ?", (first_done_at, task_id))
+
+    assert db_done_task(10, task_id, db_path)
+
+    assert db_list_tasks(10, db_path=db_path)[0]["done_at"] == first_done_at
+
+
 def test_done_tasks_supports_multiple_ids_and_user_isolation(tmp_path):
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)
@@ -325,6 +339,24 @@ def test_add_tasks_persists_deadline_and_archive_keeps_it(tmp_path):
     assert archived[0]["due_date"] == "2026-12-10"
 
 
+def test_archive_keeps_completion_timestamp_across_year_boundary(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    task_id = db_add_task(10, "Tugas akhir tahun", db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tasks SET status = 'done', created_at = ?, done_at = ? WHERE id = ?",
+            ("2025-12-31 16:00:00", "2025-12-31 17:30:00", task_id),
+        )
+        conn.execute("UPDATE task_id_period SET month = '2000-01' WHERE singleton = 1")
+
+    assert db_archive_old_tasks(db_path) == 1
+
+    archived = db_list_archive(10, "2025-12", db_path)
+    assert archived[0]["done_at"] == "2025-12-31 17:30:00"
+    assert db_list_tasks(10, db_path=db_path) == []
+
+
 def test_archiving_old_month_resets_active_task_ids(tmp_path):
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)
@@ -332,7 +364,7 @@ def test_archiving_old_month_resets_active_task_ids(tmp_path):
     current_task_id = db_add_task(10, "Task bulan ini", db_path)
     with sqlite3.connect(db_path) as conn:
         conn.execute(
-            "UPDATE tasks SET created_at = datetime('now', 'localtime', '-1 month') WHERE id = ?",
+            "UPDATE tasks SET created_at = '2020-12-15 10:00:00' WHERE id = ?",
             (old_task_id,),
         )
         conn.execute("UPDATE task_id_period SET month = '2000-01' WHERE singleton = 1")

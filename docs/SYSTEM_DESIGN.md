@@ -93,7 +93,8 @@ SQLite menyimpan tabel berikut sesuai skema pada `AGENTS.md`:
 
 Semua koneksi dibuka per operasi, mengaktifkan foreign keys dan WAL, lalu ditutup. Statement memakai placeholder `?`. Perubahan data berjalan di transaksi; operasi arsip dan penomoran ulang berlangsung atomik.
 
-Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')`; `due_date` disimpan sebagai tanggal ISO opsional (`YYYY-MM-DD`). `/list` dan `/archive` menampilkan tanggal pembuatan serta tenggat jika tersedia. `processed_updates`, `task_id_period`, dan `daily_notes` dibuat additive oleh inisialisasi skema. Kolom `due_date` juga dimigrasikan secara additive pada tabel aktif dan arsip; task lama memiliki nilai `NULL`, dan proses arsip membawa tenggatnya.
+Tanggal `created_at` dan `done_at` dibuat SQLite menggunakan `datetime('now')` dalam UTC; `due_date` disimpan sebagai tanggal ISO opsional (`YYYY-MM-DD`). `/list` dan `/archive` menampilkan tanggal pembuatan, waktu penyelesaian task berstatus `done` yang dikonversi ke zona `TZ`, serta tenggat jika tersedia. Task lama dengan `done_at` kosong ditampilkan dengan keterangan bahwa tanggal selesai tidak tercatat. Pengulangan `/done` pada task yang sudah selesai tidak mengubah waktu selesai awal; perubahan status kembali ke pending mengosongkan `done_at`, dan penyelesaian berikutnya mencatat waktu baru.
+Task dari periode `YYYY-MM` yang lebih lama dari periode lokal saat ini dipindahkan ke arsip oleh scheduled task harian. Logika perbandingan periode juga mencakup Desember ke Januari, sehingga pergantian tahun menggunakan alur arsip yang sama. Pemindahan mempertahankan status, `created_at`, `done_at`, dan tenggat dalam transaksi yang sama. `processed_updates`, `task_id_period`, dan `daily_notes` dibuat additive oleh inisialisasi skema. Kolom `due_date` juga dimigrasikan secara additive pada tabel aktif dan arsip; task lama memiliki nilai `NULL`, dan proses arsip membawa tenggatnya.
 Story disimpan dalam tabel kompatibel `daily_notes`. Service menentukan tanggal menggunakan zona `TZ`; semua query story dibatasi dengan `user_id` dan tanggal. Story maksimal 3000 karakter dan semua baris lama di tabel tersebut ditampilkan melalui `/story`.
 
 ## 5. Alur Utama
@@ -118,7 +119,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 
 ### Perintah lain
 
-- `/list` menampilkan semua task aktif milik user, dengan status pending dan done. `/pending` menampilkan hanya task aktif berstatus pending milik user. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
+- `/list` menampilkan semua task aktif milik user dalam bagian `BELUM SELESAI` dan `SUDAH SELESAI`; task pending ditampilkan lebih dahulu, sementara task selesai diurutkan berdasarkan waktu selesai terbaru. Tanggal pembuatan, tenggat jika ada, dan waktu selesai memudahkan membedakan task baru dari task lama. `/pending` menampilkan hanya task aktif berstatus pending milik user. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
 - `/done <id> [id ...]` menerima satu atau beberapa ID dipisahkan spasi atau koma, memvalidasi semua ID sebagai angka, lalu memperbarui hanya baris milik user dalam satu transaksi. ID yang tidak ditemukan atau bukan milik user dilaporkan secara terpisah.
 - `/edit <id> <teks>` memvalidasi ID dan panjang teks, lalu mengubah hanya task aktif milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut, lalu merapatkan ID seluruh task aktif mulai dari 1 berdasarkan waktu pembuatan. Penghapusan dan penomoran ulang atomik; ID aktif milik user lain dapat berubah.

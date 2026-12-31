@@ -292,7 +292,9 @@ def db_done_task(user_id: int, task_id: int, db_path: Path | str = DB_PATH) -> b
     with db_connect(db_path) as conn:
         # Filter id dan user_id memastikan hanya pemilik yang dapat mengubah task.
         cursor = conn.execute(
-            "UPDATE tasks SET status = 'done', done_at = datetime('now') "
+            "UPDATE tasks SET status = 'done', "
+            "done_at = CASE WHEN status = 'done' THEN COALESCE(done_at, datetime('now')) "
+            "ELSE datetime('now') END "
             "WHERE id = ? AND user_id = ?",
             (task_id, user_id),
         )
@@ -319,7 +321,9 @@ def db_done_tasks(
         if found_ids:
             found_placeholders = ",".join("?" for _ in found_ids)
             conn.execute(
-                "UPDATE tasks SET status = 'done', done_at = datetime('now') "
+                "UPDATE tasks SET status = 'done', "
+                "done_at = CASE WHEN status = 'done' THEN COALESCE(done_at, datetime('now')) "
+                "ELSE datetime('now') END "
                 f"WHERE user_id = ? AND id IN ({found_placeholders})",
                 (user_id, *found_ids),
             )

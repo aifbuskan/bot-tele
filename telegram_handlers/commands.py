@@ -17,7 +17,12 @@ from ai_service import (
     summarize_daily_stories,
 )
 from config import ADD_RATE_LIMIT, ASK_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS
-from domain.formatting import ARCHIVE_MONTH_LABELS, ARCHIVE_MONTH_NAMES, format_task_date
+from domain.formatting import (
+    ARCHIVE_MONTH_LABELS,
+    ARCHIVE_MONTH_NAMES,
+    format_task_date,
+    format_task_done_at,
+)
 from domain.parsing import (
     parse_archive_period,
     parse_recap_month,
@@ -158,14 +163,42 @@ class CommandHandlers:
         if not tasks:
             await update.message.reply_text("Belum ada task. Tambah dengan /add <teks>")
             return
-        lines = ["📋 <b>TASK AKTIF</b>", "━━━━━━━━━━━━━━━━"]
-        for task in tasks:
-            status = "✅" if task["status"] == "done" else "⬜"
-            lines.append(
-                f"{status} <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
-                f"   🗓 Dibuat {format_task_date(task['created_at'])}"
-                f"{_format_due_date(task.get('due_date'))}"
+        pending_tasks = [task for task in tasks if task["status"] == "pending"]
+        done_tasks = sorted(
+            (task for task in tasks if task["status"] == "done"),
+            key=lambda task: (task.get("done_at") or "", task["id"]),
+            reverse=True,
+        )
+        lines = ["📋 <b>TASK AKTIF</b>"]
+        if pending_tasks:
+            lines.extend(
+                [
+                    "",
+                    f"⬜ <b>BELUM SELESAI · {len(pending_tasks)}</b>",
+                    "━━━━━━━━━━━━━━━━",
+                ]
             )
+            for task in pending_tasks:
+                lines.append(
+                    f"▫️ <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
+                    f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                    f"{_format_due_date(task.get('due_date'))}"
+                )
+        if done_tasks:
+            lines.extend(
+                [
+                    "",
+                    f"✅ <b>SUDAH SELESAI · {len(done_tasks)}</b>",
+                    "━━━━━━━━━━━━━━━━",
+                ]
+            )
+            for task in done_tasks:
+                lines.append(
+                    f"✅ <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
+                    f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                    f"{_format_done_at(task)}"
+                    f"{_format_due_date(task.get('due_date'))}"
+                )
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
     async def cmd_pending(self, update: Update, context) -> None:
@@ -489,6 +522,7 @@ class CommandHandlers:
                     f"{status} <b>#{task['original_id']}</b> · "
                     f"{html.escape(task['task_text'])}\n"
                     f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                    f"{_format_done_at(task)}"
                     f"{_format_due_date(task.get('due_date'))}"
                 )
 
@@ -516,6 +550,7 @@ class CommandHandlers:
             lines.append(
                 f"{status} <b>#{task['original_id']}</b> · {html.escape(task['task_text'])}\n"
                 f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                f"{_format_done_at(task)}"
                 f"{_format_due_date(task.get('due_date'))}"
             )
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
@@ -730,3 +765,10 @@ def _format_due_date(due_date: str | None) -> str:
     if not due_date:
         return ""
     return f"  ·  ⏰ Tenggat {format_task_date(due_date)}"
+
+
+def _format_done_at(task: dict) -> str:
+    """Show completion time only for completed tasks."""
+    if task.get("status") != "done":
+        return ""
+    return f"\n   ✅ Selesai {format_task_done_at(task.get('done_at'))}"

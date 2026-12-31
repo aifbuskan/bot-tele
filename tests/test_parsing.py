@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 # Parser diuji terpisah dari Telegram API agar tidak ada panggilan jaringan.
-from domain.formatting import format_task_date
+from domain.formatting import format_task_date, format_task_done_at
 from domain.parsing import (
     parse_archive_period,
     parse_recap_month,
@@ -116,6 +116,13 @@ def test_story_parser_rejects_empty_and_overlong_edits():
 
 def test_task_date_formats_day_month_and_year():
     assert format_task_date("2026-12-01 09:30:00") == "01-12-2026"
+
+
+def test_task_done_at_formats_utc_timestamp_in_configured_timezone(monkeypatch):
+    monkeypatch.setattr("domain.formatting.TZ", "Asia/Jakarta")
+
+    assert format_task_done_at("2026-12-01 20:00:00") == "02-12-2026 03:00"
+    assert format_task_done_at(None) == "tanggal tidak tercatat"
 
 
 @pytest.mark.parametrize(

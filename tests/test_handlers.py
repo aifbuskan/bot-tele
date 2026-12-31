@@ -52,6 +52,7 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
             "created_at": "2025-11-30 10:00:00",
             "status": "done",
             "task_text": "Task lama",
+            "done_at": "2025-12-01 02:00:00",
             "due_date": "2025-12-05",
         },
         {
@@ -59,6 +60,13 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
             "created_at": "2026-12-01 10:00:00",
             "status": "pending",
             "task_text": "Task baru",
+        },
+        {
+            "id": 3,
+            "created_at": "2025-11-29 10:00:00",
+            "status": "done",
+            "task_text": "Task selesai lebih lama",
+            "done_at": "2025-12-01 01:00:00",
         },
     ]
     handlers = CommandHandlers(service)
@@ -71,11 +79,18 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
 
     message = update.message.reply_text.await_args.args[0]
     assert "<b>TASK AKTIF</b>" in message
+    assert "⬜ <b>BELUM SELESAI · 1</b>" in message
+    assert "✅ <b>SUDAH SELESAI · 2</b>" in message
     assert "Task lama" in message
     assert "Tenggat 05-12-2025" in message
     assert "Task baru" in message
+    assert "Task selesai lebih lama" in message
     assert "Dibuat 30-11-2025" in message
+    assert "Selesai 01-12-2025 09:00" in message
     assert "Dibuat 01-12-2026" in message
+    assert message.index("BELUM SELESAI") < message.index("Task baru")
+    assert message.index("SUDAH SELESAI") < message.index("Task lama")
+    assert message.index("Task lama") < message.index("Task selesai lebih lama")
 
 
 def test_pending_lists_only_pending_tasks():
@@ -116,6 +131,30 @@ def test_pending_reports_empty_list():
     update.message.reply_text.assert_awaited_once_with(
         "Belum ada task yang perlu diselesaikan. Tambahkan dengan /add <teks>."
     )
+
+
+def test_archive_shows_completion_timestamp_for_done_tasks():
+    service = FakeTaskService()
+    service.all_archive = [
+        {
+            "original_id": 8,
+            "created_at": "2025-12-31 16:00:00",
+            "done_at": "2025-12-31 17:30:00",
+            "status": "done",
+            "task_text": "Tutup laporan tahunan",
+        }
+    ]
+    handlers = CommandHandlers(service)
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=42),
+        message=SimpleNamespace(reply_text=AsyncMock()),
+    )
+
+    asyncio.run(handlers.cmd_archive(update, SimpleNamespace(args=[])))
+
+    message = update.message.reply_text.await_args.args[0]
+    assert "Tutup laporan tahunan" in message
+    assert "Selesai 01-01-2026 00:30" in message
 
 
 def test_monthly_recap_discloses_ai_data_and_generates_current_month(monkeypatch):

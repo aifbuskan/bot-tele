@@ -131,7 +131,7 @@ Aturan:
 | `/start` | — | Sapaan + daftar command |
 | `/help` | — | Penjelasan tiap command |
 | `/add` | teks wajib; item dipisahkan koma; `--due YYYY-MM-DD` opsional | Tambah hingga 10 task pending dengan tenggat opsional bersama |
-| `/list` | — | Semua task aktif, pending dan done |
+| `/list` | — | Semua task aktif dipisah menjadi belum selesai dan selesai; task selesai terbaru ditampilkan lebih dahulu |
 | `/pending` | — | Semua task aktif berstatus pending milik user |
 | `/done` | `<id> [id ...]` | Tandai satu atau beberapa task milik user selesai; ID dipisahkan spasi atau koma |
 | `/edit` | `<id> <teks>` | Ubah teks task aktif milik user |
@@ -155,7 +155,8 @@ Aturan tambahan:
 - `/story <teks>` menyimpan story pada tanggal lokal hari ini berdasarkan `TZ`; beberapa story per hari didukung. `/story` menampilkan story hari ini dan `/story YYYY-MM-DD` menampilkan tanggal tertentu dengan ID story. `/story edit <id> <teks>` mengubah story dan `/story delete <id>` menghapusnya; semua operasi membatasi `user_id`. Teks story wajib berisi teks dan maksimal 3000 karakter. `/note` tersedia sementara sebagai alias yang mengarahkan pengguna ke `/story`.
 - `/story` mendukung pembacaan harian `YYYY-MM-DD`, bulanan `YYYY-MM`, tahunan `YYYY`, serta nama/singkatan bulan berdiri sendiri yang memakai tahun berjalan. `/story ai [YYYY-MM-DD]`, `/story ai YYYY-MM`, atau `/story ai YYYY` merangkum seluruh story pada periode tersebut, membedakan hal baik dan hal buruk/tantangan, serta memberi langkah ringan berikutnya. Tanpa tanggal memakai hari ini; periode mendatang ditolak. Sebelum request, beri tahu bahwa story dikirim ke Groq dan gunakan batas rate-limit AI `/ask`.
 - Rate-limit maksimal 10 `/add` per user per 60 detik, in-memory.
-- `/list` menampilkan semua task aktif dan `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`.
+- `/list` menampilkan task aktif pada dua bagian terpisah, pending lebih dahulu lalu selesai; task selesai diurutkan dari waktu selesai terbaru agar mudah dipindai. `/archive` menampilkan arsip; keduanya menampilkan tanggal pembuatan dari `created_at` dalam format `DD-MM-YYYY`, serta tanggal dan waktu selesai dari `done_at` untuk task berstatus selesai dalam zona `TZ`.
+- Task dari bulan sebelumnya diarsipkan oleh scheduled task harian; perbandingan periode `YYYY-MM` juga mengarsipkan task bulan Desember saat tahun berganti. Arsip mempertahankan status, `created_at`, `done_at`, dan tenggat.
 - `/archive` tanpa argumen menampilkan arsip semua tahun, dengan pemisah tahun dan bulan; input tahun memilih seluruh arsip tahun tersebut. Bulan dapat disertai tahun, seperti `/archive 2025 Okt` atau `/archive 2025-10`; nama/singkatan bulan berdiri sendiri, seperti `/archive Mar`, memakai tahun berjalan. Format lama `YYYY-MM` tetap diterima.
 - `/ask` menerima prompt maksimal 1000 karakter dan dibatasi 5 request per user per 60 detik, in-memory.
 - `/ask` mengirim prompt command, maksimal 30 task pending bulan berjalan, dan seluruh task selesai milik user dari tabel aktif maupun arsip ke Groq; task selesai tidak boleh dipangkas berdasarkan jumlah atau panjang teks. Beri tahu user sebelum request dikirim.

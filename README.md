@@ -12,16 +12,16 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 - `/stats` untuk ringkasan task aktif dan arsip
 - `/story <teks>` menyimpan story hari ini; `/story` membaca hari ini, `/story YYYY-MM-DD`, `/story YYYY-MM`, atau `/story YYYY` membaca sesuai hari/bulan/tahun, `/story edit <id> <teks>` mengubah, `/story delete <id>` menghapus, dan `/story ai [YYYY | YYYY-MM | YYYY-MM-DD]` merangkum melalui Groq
 - `/note` tersedia sementara sebagai alias kompatibilitas dan mengarahkan pengguna ke `/story`
-- `/list` menampilkan semua task aktif (pending dan done), bukan hanya task bulan berjalan
+- `/list` memisahkan task belum selesai dan selesai; task selesai terbaru ditampilkan lebih dahulu
 - `/pending` menampilkan hanya task aktif berstatus pending milik user
 - `/archive [YYYY]`, `/archive YYYY-MM`, `/archive YYYY bulan`, atau `/archive Mar` untuk memilih seluruh tahun atau satu bulan; nama/singkatan bulan berdiri sendiri memakai tahun berjalan
-- Tanggal pembuatan task pada `/list` dan `/archive`
+- Tanggal pembuatan task dan waktu penyelesaian pada `/list` dan `/archive`
 - `/ask <pertanyaan>` untuk bantuan Groq AI
 - `/recap [YYYY]`, `/recap [YYYY-MM]`, atau nama/singkatan bulan untuk rekap tahunan/bulanan AI; nama bulan berdiri sendiri memakai tahun berjalan
 - Isolasi task per user Telegram
 - Retry Telegram untuk `/add` tidak membuat task duplikat
 - ID task aktif dimulai dari `#1` setiap bulan dan dirapatkan kembali setelah task dihapus
-- Arsip otomatis bulanan
+- Arsip otomatis saat bulan berganti, termasuk pergantian tahun
 
 Contoh `/add task1, task2, task3` menambahkan tiga task sekaligus. Maksimal 10 task per command dan tiap task maksimal 500 karakter.
 Tambahkan `--due YYYY-MM-DD` di akhir command untuk menetapkan tenggat yang sama pada semua task, misalnya `/add laporan, rapat --due 2026-12-10`. Tenggat ditampilkan di `/list` dan tetap terbawa ke arsip.

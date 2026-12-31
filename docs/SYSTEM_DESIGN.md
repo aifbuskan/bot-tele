@@ -119,7 +119,7 @@ Token berada di URL webhook karena kontrak endpoint yang ditetapkan. Selain logg
 
 ### Perintah lain
 
-- `/list` menampilkan semua task aktif milik user dalam bagian `BELUM SELESAI` dan `SUDAH SELESAI`; task pending ditampilkan lebih dahulu, sementara task selesai diurutkan berdasarkan waktu selesai terbaru. Tanggal pembuatan, tenggat jika ada, dan waktu selesai memudahkan membedakan task baru dari task lama. `/pending` menampilkan hanya task aktif berstatus pending milik user. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
+- `/list` menampilkan task aktif milik user pada bagian belum selesai dan sudah selesai, tanpa mengulang tanggal pada setiap baris. Task pending dikelompokkan berdasarkan bulan dan tanggal dibuat lokal; task selesai dikelompokkan berdasarkan bulan dan tanggal selesai lokal, dengan yang paling baru lebih dahulu. Baris tugas memuat ID, teks, tenggat jika ada, dan waktu selesai jika relevan. `/pending` menampilkan hanya task aktif berstatus pending milik user. Task yang sudah dipindahkan ke arsip tetap dilihat melalui `/archive`.
 - `/done <id> [id ...]` menerima satu atau beberapa ID dipisahkan spasi atau koma, memvalidasi semua ID sebagai angka, lalu memperbarui hanya baris milik user dalam satu transaksi. ID yang tidak ditemukan atau bukan milik user dilaporkan secara terpisah.
 - `/edit <id> <teks>` memvalidasi ID dan panjang teks, lalu mengubah hanya task aktif milik user tersebut.
 - `/delete <id>` memvalidasi ID dan menghapus hanya baris milik user tersebut, lalu merapatkan ID seluruh task aktif mulai dari 1 berdasarkan waktu pembuatan. Penghapusan dan penomoran ulang atomik; ID aktif milik user lain dapat berubah.

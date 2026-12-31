@@ -78,18 +78,21 @@ def test_list_includes_tasks_from_different_months(monkeypatch):
     asyncio.run(handlers.cmd_list(update, SimpleNamespace()))
 
     message = update.message.reply_text.await_args.args[0]
-    assert "<b>TASK AKTIF</b>" in message
+    assert "📋 <b>TASK AKTIF · 3</b>" in message
     assert "⬜ <b>BELUM SELESAI · 1</b>" in message
     assert "✅ <b>SUDAH SELESAI · 2</b>" in message
     assert "Task lama" in message
     assert "Tenggat 05-12-2025" in message
     assert "Task baru" in message
     assert "Task selesai lebih lama" in message
-    assert "Dibuat 30-11-2025" in message
-    assert "Selesai 01-12-2025 09:00" in message
-    assert "Dibuat 01-12-2026" in message
-    assert message.index("BELUM SELESAI") < message.index("Task baru")
-    assert message.index("SUDAH SELESAI") < message.index("Task lama")
+    assert "<b>Desember 2026</b>" in message
+    assert "<b>Desember 2025</b>" in message
+    assert "<b>01 Des</b>" in message
+    assert "· 09:00" in message
+    assert "· 08:00" in message
+    assert message.index("BELUM SELESAI") < message.index("SUDAH SELESAI")
+    assert message.index("Desember 2026") < message.index("Task baru")
+    assert message.index("Desember 2025") < message.index("Task lama")
     assert message.index("Task lama") < message.index("Task selesai lebih lama")
 
 

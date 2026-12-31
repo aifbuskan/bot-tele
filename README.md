@@ -12,7 +12,7 @@ Lihat [desain sistem](docs/SYSTEM_DESIGN.md) untuk arsitektur, batas modul, alur
 - `/stats` untuk ringkasan task aktif dan arsip
 - `/story <teks>` menyimpan story hari ini; `/story` membaca hari ini, `/story YYYY-MM-DD`, `/story YYYY-MM`, atau `/story YYYY` membaca sesuai hari/bulan/tahun, `/story edit <id> <teks>` mengubah, `/story delete <id>` menghapus, dan `/story ai [YYYY | YYYY-MM | YYYY-MM-DD]` merangkum melalui Groq
 - `/note` tersedia sementara sebagai alias kompatibilitas dan mengarahkan pengguna ke `/story`
-- `/list` memisahkan task belum selesai dan selesai; task selesai terbaru ditampilkan lebih dahulu
+- `/list` memisahkan task belum selesai dan selesai, lalu mengelompokkan task berdasarkan bulan dan tanggal agar ringkas dibaca
 - `/pending` menampilkan hanya task aktif berstatus pending milik user
 - `/archive [YYYY]`, `/archive YYYY-MM`, `/archive YYYY bulan`, atau `/archive Mar` untuk memilih seluruh tahun atau satu bulan; nama/singkatan bulan berdiri sendiri memakai tahun berjalan
 - Tanggal pembuatan task dan waktu penyelesaian pada `/list` dan `/archive`

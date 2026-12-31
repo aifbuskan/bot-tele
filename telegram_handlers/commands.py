@@ -21,7 +21,11 @@ from domain.formatting import (
     ARCHIVE_MONTH_LABELS,
     ARCHIVE_MONTH_NAMES,
     format_task_date,
+    format_task_day,
     format_task_done_at,
+    format_task_month,
+    format_task_time,
+    task_date_key,
 )
 from domain.parsing import (
     parse_archive_period,
@@ -164,42 +168,46 @@ class CommandHandlers:
             await update.message.reply_text("Belum ada task. Tambah dengan /add <teks>")
             return
         pending_tasks = [task for task in tasks if task["status"] == "pending"]
-        done_tasks = sorted(
-            (task for task in tasks if task["status"] == "done"),
-            key=lambda task: (task.get("done_at") or "", task["id"]),
-            reverse=True,
-        )
-        lines = ["📋 <b>TASK AKTIF</b>"]
+        done_tasks = [task for task in tasks if task["status"] == "done"]
+        lines = []
         if pending_tasks:
             lines.extend(
                 [
                     "",
                     f"⬜ <b>BELUM SELESAI · {len(pending_tasks)}</b>",
-                    "━━━━━━━━━━━━━━━━",
                 ]
             )
-            for task in pending_tasks:
-                lines.append(
-                    f"▫️ <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
-                    f"   🗓 Dibuat {format_task_date(task['created_at'])}"
-                    f"{_format_due_date(task.get('due_date'))}"
-                )
+            for month, date_groups in _group_tasks_by_date(pending_tasks, "created_at"):
+                lines.extend(["", f"<b>{month}</b>"])
+                for date_key, day_tasks in date_groups:
+                    lines.append(f"<b>{format_task_day(date_key)}</b>")
+                    for task in day_tasks:
+                        lines.append(
+                            f"• <b>#{task['id']}</b> {html.escape(task['task_text'])}"
+                            f"{_format_due_date(task.get('due_date'))}"
+                        )
         if done_tasks:
             lines.extend(
                 [
                     "",
                     f"✅ <b>SUDAH SELESAI · {len(done_tasks)}</b>",
-                    "━━━━━━━━━━━━━━━━",
                 ]
             )
-            for task in done_tasks:
-                lines.append(
-                    f"✅ <b>#{task['id']}</b> · {html.escape(task['task_text'])}\n"
-                    f"   🗓 Dibuat {format_task_date(task['created_at'])}"
-                    f"{_format_done_at(task)}"
-                    f"{_format_due_date(task.get('due_date'))}"
-                )
-        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+            for month, date_groups in _group_tasks_by_date(
+                done_tasks, "done_at", fallback_key="created_at"
+            ):
+                lines.extend(["", f"<b>{month}</b>"])
+                for date_key, day_tasks in date_groups:
+                    lines.append(f"<b>{format_task_day(date_key)}</b>")
+                    for task in day_tasks:
+                        lines.append(
+                            f"• <b>#{task['id']}</b> {html.escape(task['task_text'])}"
+                            f" · {format_task_time(task.get('done_at'))}"
+                            f"{_format_due_date(task.get('due_date'))}"
+                        )
+        title = f"📋 <b>TASK AKTIF · {len(tasks)}</b>"
+        for message in _chunk_message_lines(title, lines):
+            await update.message.reply_text(message, parse_mode="HTML")
 
     async def cmd_pending(self, update: Update, context) -> None:
         """Tampilkan task aktif berstatus pending milik pengguna."""
@@ -772,3 +780,38 @@ def _format_done_at(task: dict) -> str:
     if task.get("status") != "done":
         return ""
     return f"\n   ✅ Selesai {format_task_done_at(task.get('done_at'))}"
+
+
+def _group_tasks_by_date(
+    tasks: list[dict], timestamp_key: str, fallback_key: str | None = None
+) -> list[tuple[str, list[tuple[str, list[dict]]]]]:
+    """Group tasks by local month and day, newest periods first."""
+    grouped: dict[str, dict[str, list[dict]]] = {}
+    for task in tasks:
+        timestamp = task.get(timestamp_key) or task.get(fallback_key or "")
+        if not timestamp:
+            continue
+        date_key = task_date_key(timestamp)
+        month_key = date_key[:7]
+        grouped.setdefault(month_key, {}).setdefault(date_key, []).append(task)
+
+    return [
+        (
+            format_task_month(f"{month_key}-01"),
+            [
+                (
+                    date_key,
+                    sorted(
+                        day_tasks,
+                        key=lambda task: (
+                            task.get(timestamp_key) or "",
+                            task["id"],
+                        ),
+                        reverse=timestamp_key == "done_at",
+                    ),
+                )
+                for date_key, day_tasks in sorted(days.items(), reverse=True)
+            ],
+        )
+        for month_key, days in sorted(grouped.items(), reverse=True)
+    ]

@@ -512,7 +512,7 @@ class CommandHandlers:
                 await update.message.reply_text("Belum ada arsip yang tersimpan.")
                 return
 
-            lines = ["🗄️ <b>ARSIP TASK</b>", "Menampilkan semua tahun · terbaru dahulu"]
+            lines = ["<b>ARSIP TASK</b>", "Semua tahun · terbaru dahulu"]
             previous_year = None
             previous_period = None
             for task in tasks:
@@ -520,18 +520,18 @@ class CommandHandlers:
                 month = int(task["created_at"][5:7])
                 period = (year, month)
                 if year != previous_year:
-                    lines.extend(["", "━━━━━━━━━━━━━━━━", f"📅 <b>TAHUN {year}</b>"])
+                    lines.extend(["", "━━━━━━━━━━━━━━━━", f"<b>TAHUN {year}</b>"])
                     previous_year = year
                 if period != previous_period:
                     lines.append(f"──── {ARCHIVE_MONTH_NAMES[month - 1]} ────")
                     previous_period = period
-                status = "✅" if task["status"] == "done" else "⬜"
+                status = "Selesai" if task["status"] == "done" else "Belum selesai"
                 lines.append(
-                    f"{status} <b>#{task['original_id']}</b> · "
+                    f"<b>{status} · #{task['original_id']}</b> · "
                     f"{html.escape(task['task_text'])}\n"
-                    f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                    f"   Dibuat {format_task_date(task['created_at'])}"
                     f"{_format_done_at(task)}"
-                    f"{_format_due_date(task.get('due_date'))}"
+                    f"{_format_archive_due_date(task.get('due_date'))}"
                 )
 
             for message in _chunk_archive_lines(lines):
@@ -552,14 +552,14 @@ class CommandHandlers:
         if not tasks:
             await update.message.reply_text(f"Tidak ada arsip untuk {period_label}.")
             return
-        lines = [f"🗄️ <b>ARSIP {html.escape(period_label.upper())}</b>", "━━━━━━━━━━━━━━━━"]
+        lines = [f"<b>ARSIP {html.escape(period_label.upper())}</b>", "━━━━━━━━━━━━━━━━"]
         for task in tasks:
-            status = "✅" if task["status"] == "done" else "⬜"
+            status = "Selesai" if task["status"] == "done" else "Belum selesai"
             lines.append(
-                f"{status} <b>#{task['original_id']}</b> · {html.escape(task['task_text'])}\n"
-                f"   🗓 Dibuat {format_task_date(task['created_at'])}"
+                f"<b>{status} · #{task['original_id']}</b> · {html.escape(task['task_text'])}\n"
+                f"   Dibuat {format_task_date(task['created_at'])}"
                 f"{_format_done_at(task)}"
-                f"{_format_due_date(task.get('due_date'))}"
+                f"{_format_archive_due_date(task.get('due_date'))}"
             )
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
@@ -779,7 +779,14 @@ def _format_done_at(task: dict) -> str:
     """Show completion time only for completed tasks."""
     if task.get("status") != "done":
         return ""
-    return f"\n   ✅ Selesai {format_task_done_at(task.get('done_at'))}"
+    return f" · Selesai {format_task_done_at(task.get('done_at'))}"
+
+
+def _format_archive_due_date(due_date: str | None) -> str:
+    """Format an archive deadline without decorative icons."""
+    if not due_date:
+        return ""
+    return f" · Tenggat {format_task_date(due_date)}"
 
 
 def _group_tasks_by_date(

@@ -294,6 +294,7 @@ def test_archive_without_args_groups_all_years_and_months():
         {
             "original_id": 2,
             "created_at": "2026-12-30 10:00:00",
+            "done_at": "2026-12-31 17:30:00",
             "status": "done",
             "task_text": "Task <selesai>",
             "due_date": "2027-01-05",
@@ -319,8 +320,11 @@ def test_archive_without_args_groups_all_years_and_months():
     assert message.index("Desember") < message.index("Februari")
     assert "━━━━━━━━━━━━━━━━" in message
     assert "──── Desember ────" in message
+    assert "<b>Belum selesai · #1</b>" in message
+    assert "<b>Selesai · #2</b>" in message
+    assert "   Dibuat 30-12-2026 · Selesai 01-01-2027 00:30 · Tenggat 05-01-2027" in message
     assert "Task &lt;selesai&gt;" in message
-    assert "Tenggat 05-01-2027" in message
+    assert not any(symbol in message for symbol in ("🗄️", "📅", "🗓", "✅", "⬜", "⏰"))
     update.message.reply_text.assert_awaited_once()
 
 

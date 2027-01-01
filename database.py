@@ -4,12 +4,14 @@
 import os
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Iterator
+from zoneinfo import ZoneInfo
 
 # Lokasi database bawaan dibaca dari konfigurasi aplikasi.
-from config import DB_PATH
+from config import DB_PATH, TZ
 from telemetry import log_timing
 
 SQLITE_BUSY_TIMEOUT_MS = 5000
@@ -260,6 +262,7 @@ def db_list_tasks(
         sql = "SELECT * FROM tasks WHERE user_id = ? ORDER BY id"
         params = (user_id,)
     with db_connect(db_path) as conn:
+        _db_rollover_month(conn)
         # Konversi setiap sqlite3.Row menjadi dict agar mudah dipakai handler.
         return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
@@ -268,6 +271,7 @@ def db_list_pending_tasks(user_id: int, db_path: Path | str = DB_PATH) -> list[d
     """Ambil task aktif berstatus pending milik user."""
     sql = "SELECT * FROM tasks WHERE user_id = ? AND status = 'pending' ORDER BY id"
     with db_connect(db_path) as conn:
+        _db_rollover_month(conn)
         return [dict(row) for row in conn.execute(sql, (user_id,)).fetchall()]
 
 
@@ -284,6 +288,7 @@ def db_list_done_tasks(user_id: int, db_path: Path | str = DB_PATH) -> list[dict
         ORDER BY created_at, id
     """
     with db_connect(db_path) as conn:
+        _db_rollover_month(conn)
         return [dict(row) for row in conn.execute(sql, (user_id, user_id)).fetchall()]
 
 
@@ -414,6 +419,7 @@ def db_get_task_stats(user_id: int, db_path: Path | str = DB_PATH) -> dict[str, 
                 AS archive_done
     """
     with db_connect(db_path) as conn:
+        _db_rollover_month(conn)
         row = conn.execute(sql, (user_id, user_id, user_id, user_id)).fetchone()
         return {key: int(row[key]) for key in row.keys()}
 
@@ -741,7 +747,7 @@ def db_archive_old_tasks(db_path: Path | str = DB_PATH) -> int:
     """Arsipkan task bulan lama dalam satu transaksi."""
     with db_connect(db_path) as conn:
         with conn:
-            return _db_ensure_monthly_task_ids(conn)
+            return _db_rollover_month(conn)[0]
 
 
 def db_migrate_monthly_task_ids(db_path: Path | str = DB_PATH) -> dict[str, int]:
@@ -752,9 +758,9 @@ def db_migrate_monthly_task_ids(db_path: Path | str = DB_PATH) -> dict[str, int]
             archived_count = _db_archive_old_tasks(conn)
             renumbered_count = _db_renumber_active_task_ids(conn)
             conn.execute(
-                "INSERT INTO task_id_period (singleton, month) "
-                "VALUES (1, strftime('%Y-%m', 'now', 'localtime')) "
-                "ON CONFLICT(singleton) DO UPDATE SET month = excluded.month"
+                "INSERT INTO task_id_period (singleton, month) VALUES (1, ?) "
+                "ON CONFLICT(singleton) DO UPDATE SET month = excluded.month",
+                (_db_local_current_month(),),
             )
             return {"archived": archived_count, "renumbered": renumbered_count}
 
@@ -762,40 +768,81 @@ def db_migrate_monthly_task_ids(db_path: Path | str = DB_PATH) -> dict[str, int]
 def _db_ensure_monthly_task_ids(conn: sqlite3.Connection) -> int:
     """Archive and renumber tasks once when the local calendar month changes."""
     db_migrate_task_id_period(conn)
-    current_month = conn.execute("SELECT strftime('%Y-%m', 'now', 'localtime')").fetchone()[0]
+    current_month = _db_local_current_month()
     previous_period = conn.execute(
         "SELECT month FROM task_id_period WHERE singleton = 1"
     ).fetchone()
     if previous_period is not None and previous_period[0] == current_month:
         return 0
 
+    archived_count, _ = _db_rollover_month(conn)
+    return archived_count
+
+
+def _db_local_current_month() -> str:
+    """Dapatkan periode YYYY-MM pada zona waktu aplikasi."""
+    return datetime.now(ZoneInfo(TZ)).strftime("%Y-%m")
+
+
+def _db_created_month(created_at: str) -> str:
+    """Konversi waktu pembuatan UTC ke periode lokal aplikasi."""
+    created = datetime.strptime(created_at[:19], "%Y-%m-%d %H:%M:%S")
+    created = created.replace(tzinfo=timezone.utc)
+    return created.astimezone(ZoneInfo(TZ)).strftime("%Y-%m")
+
+
+def _db_rollover_month(conn: sqlite3.Connection) -> tuple[int, int]:
+    """Arsipkan semua task lama dan rapikan ID aktif untuk bulan berjalan."""
+    db_migrate_task_id_period(conn)
     archived_count = _db_archive_old_tasks(conn)
-    _db_renumber_active_task_ids(conn)
+    renumbered_count = _db_renumber_active_task_ids(conn)
+    current_month = _db_local_current_month()
     conn.execute(
         "INSERT INTO task_id_period (singleton, month) VALUES (1, ?) "
         "ON CONFLICT(singleton) DO UPDATE SET month = excluded.month",
         (current_month,),
     )
-    return archived_count
+    return archived_count, renumbered_count
 
 
 def _db_archive_old_tasks(conn: sqlite3.Connection) -> int:
-    """Pindahkan task sebelum bulan ini ke arsip dalam transaksi pemanggil."""
-    conn.execute(
-        """
-        INSERT INTO tasks_archive
-            (original_id, user_id, task_text, status, created_at, done_at, archived_at, due_date)
-        SELECT id, user_id, task_text, status, created_at, done_at, datetime('now'), due_date
-        FROM tasks
-        WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
-        """
+    """Pindahkan task sebelum bulan lokal ini ke arsip dalam transaksi pemanggil."""
+    current_month = _db_local_current_month()
+    old_tasks = conn.execute(
+        "SELECT id, user_id, task_text, status, created_at, done_at, due_date FROM tasks"
+    ).fetchall()
+    old_ids = [
+        int(row["id"])
+        for row in old_tasks
+        if _db_created_month(str(row["created_at"])) < current_month
+    ]
+    if not old_ids:
+        return 0
+
+    placeholders = ",".join("?" for _ in old_ids)
+    old_task_rows = conn.execute(
+        "SELECT id, user_id, task_text, status, created_at, done_at, due_date "
+        f"FROM tasks WHERE id IN ({placeholders})",
+        tuple(old_ids),
+    ).fetchall()
+    conn.executemany(
+        "INSERT INTO tasks_archive "
+        "(original_id, user_id, task_text, status, created_at, done_at, archived_at, due_date) "
+        "VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?)",
+        [
+            (
+                int(row["id"]),
+                int(row["user_id"]),
+                row["task_text"],
+                row["status"],
+                row["created_at"],
+                row["done_at"],
+                row["due_date"],
+            )
+            for row in old_task_rows
+        ],
     )
-    cursor = conn.execute(
-        """
-        DELETE FROM tasks
-        WHERE strftime('%Y-%m', created_at) < strftime('%Y-%m', 'now', 'localtime')
-        """
-    )
+    cursor = conn.execute(f"DELETE FROM tasks WHERE id IN ({placeholders})", tuple(old_ids))
     return cursor.rowcount
 
 

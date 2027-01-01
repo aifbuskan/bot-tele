@@ -357,6 +357,27 @@ def test_archive_keeps_completion_timestamp_across_year_boundary(tmp_path):
     assert db_list_tasks(10, db_path=db_path) == []
 
 
+def test_public_archive_moves_old_task_even_when_period_marker_is_current(tmp_path):
+    db_path = tmp_path / "todo.db"
+    db_init_database(db_path)
+    old_task_id = db_add_task(10, "Task lama belum diarsip", db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tasks SET created_at = '2000-01-02 10:00:00' WHERE id = ?",
+            (old_task_id,),
+        )
+        conn.execute(
+            "UPDATE task_id_period SET month = strftime('%Y-%m', 'now', 'localtime') "
+            "WHERE singleton = 1"
+        )
+
+    assert db_archive_old_tasks(db_path) == 1
+    assert db_list_tasks(10, db_path=db_path) == []
+    archived = db_list_archive(10, "2000-01", db_path)
+    assert len(archived) == 1
+    assert archived[0]["task_text"] == "Task lama belum diarsip"
+
+
 def test_archiving_old_month_resets_active_task_ids(tmp_path):
     db_path = tmp_path / "todo.db"
     db_init_database(db_path)
